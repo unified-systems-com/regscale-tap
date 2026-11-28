@@ -1,0 +1,181 @@
+"""req-regscale-delivery, -credential, -remediation against the fake Trust Center, with a recording context."""
+
+from __future__ import annotations
+
+import socket
+import threading
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from tap_plugin.regscale.delivery import AllFindingsUnsendable, DeliveryFailed, TrustCenterClient, deliver
+from tap_plugin.regscale.payload import Finding, build_records
+from tap_plugin.regscale.tests.fake_trust_center import ApiKey, FakeTrustCenter
+
+KEY = "tc-key-123"
+SETTINGS = {"system_id": 7, "source": "tap", "vdr_scheme": "max", "publish_report": True, "unscored_severity": "critical"}
+
+
+@dataclass
+class Permit:
+    index: int
+    proceed: bool
+
+
+@dataclass
+class Ctx:
+    """The four EmissionContext calls deliver() makes, recorded in order."""
+
+    dry_run: bool = False
+    deadline_at: datetime = field(default_factory=lambda: datetime.now(UTC) + timedelta(seconds=30))
+    events: list[tuple[str, Any]] = field(default_factory=list)
+    account: str | None = None
+
+    def confirm_account(self, identity: str) -> None:
+        assert not any(e[0] == "send" for e in self.events), "confirm_account after a send"
+        self.account = identity
+        self.events.append(("confirm", identity))
+
+    def record_send(self, operation: str, idempotency_key: str | None = None) -> Permit:
+        self.events.append(("send", operation))
+        return Permit(index=len(self.events), proceed=not self.dry_run)
+
+    def record_outcome(self, permit: Permit, outcome: str, **kw: Any) -> None:
+        self.events.append(("outcome", (outcome, kw)))
+
+    def record_versions(self, **kw: Any) -> None:
+        self.events.append(("versions", kw))
+
+    def outcomes(self) -> list[tuple[str, dict]]:
+        return [e[1] for e in self.events if e[0] == "outcome"]
+
+
+def finding(i: int, **kw) -> Finding:
+    base = dict(entity_id=f"f-{i}", source="qualys", source_key=f"QID-{i}", name=f"Finding {i}", summary="",
+                description="", status="open", first_detected_at="2026-11-01T00:00:00Z",
+                likely_exploitable=None, internet_reachable=None, vulnerabilities=({"cvss_score": 7.5},))
+    base.update(kw)
+    return Finding(**base)
+
+
+def run(fake: FakeTrustCenter, findings: list[Finding], ctx: Ctx | None = None, settings: dict | None = None,
+        envelope: dict | None = None) -> Ctx:
+    ctx = ctx or Ctx()
+    settings = settings or SETTINGS
+    with fake.serve() as base:
+        env = {"api_key": KEY, "base_url": base, **(envelope or {})}
+        client = TrustCenterClient(env, ctx.deadline_at)
+        try:
+            deliver(ctx, client, build_records(findings, source=settings["source"], vdr_scheme="max",
+                                               unscored_severity="critical"), settings, env["api_key"])
+        finally:
+            client.close()
+    return ctx
+
+
+@pytest.fixture
+def fake() -> FakeTrustCenter:
+    return FakeTrustCenter([7], [ApiKey(KEY, allowed_source="tap", owner_id=42)])
+
+
+def test_create_then_unchanged_then_close(fake):  # req-regscale-fake-2..4, -remediation-1
+    first = run(fake, [finding(1), finding(2)])
+    assert first.outcomes()[0] == ("delivered", {"response_status": 202, "accepted": 2, "rejected": 0,
+                                                 "counts": {"created": 2, "gap_fill_only": 0, "unsendable": 0}})
+    second = run(fake, [finding(1), finding(2)])
+    assert second.outcomes()[0][1]["counts"]["created"] == 0 and second.outcomes()[0][1]["accepted"] == 2
+    third = run(fake, [finding(1), finding(2, status="resolved")])
+    assert third.outcomes()[0][1]["counts"]["created"] == 0
+    last = [e for e in fake.ingest_log if e["record"]["external_id"] == "qualys:QID-2"][-1]
+    assert last["record"]["status"] == "remediated" and last["outcome"] != "rejected"
+    assert len(fake.published) == 3  # each complete run published
+
+
+def test_recorded_before_sent_and_account_first(fake):  # -delivery-1, -credential-2
+    ctx = run(fake, [finding(1)])
+    kinds = [e[0] for e in ctx.events]
+    assert kinds.index("confirm") < kinds.index("send")
+    assert ctx.account.endswith(":-:42") and ctx.account.startswith("127.0.0.1:")
+    sends = [e[1] for e in ctx.events if e[0] == "send"]
+    assert sends == ["ingest", "publish"]
+    assert [m for m, _ in fake.request_log] == ["GET", "POST", "POST"]
+
+
+def test_dry_run_makes_no_request(fake):  # -delivery-2, regscale-tap#4
+    ctx = run(fake, [finding(1)], ctx=Ctx(dry_run=True))
+    assert fake.request_log == []
+    assert ctx.account is None
+
+
+def test_tenant_in_identity_and_header():  # -credential-3
+    fake = FakeTrustCenter([7], [ApiKey(KEY, allowed_source="tap", owner_id=5)], tenant_header="required",
+                           tenant_schema="acme")
+    ctx = run(fake, [finding(1)], envelope={"tenant_schema": "acme"})
+    assert ctx.account.endswith(":acme:5")
+
+
+def test_partial_blocks_publish():  # -delivery-4, -delivery-6
+    fake = FakeTrustCenter([7], [ApiKey(KEY, allowed_source="tap")])
+    bad = finding(2, first_detected_at="not-a-date")
+    with pytest.raises(DeliveryFailed, match="rejected"):
+        run(fake, [finding(1), bad])
+    assert fake.published == []
+
+
+def test_gap_fill_blocks_publish():  # -delivery-6
+    fake = FakeTrustCenter([7], [ApiKey(KEY)], privileged_sources={"tap"})  # unbound key, privileged source
+    with pytest.raises(DeliveryFailed, match="gap-fill-only"):
+        run(fake, [finding(1)])
+    assert fake.published == []
+
+
+def test_unsendable_blocks_publish(fake):  # -delivery-6
+    with pytest.raises(DeliveryFailed, match="1 unsendable"):
+        run(fake, [finding(1), finding(2, first_detected_at=None)])
+    assert fake.published == []
+
+
+def test_all_unsendable_is_loud(fake):  # -delivery-9
+    with pytest.raises(AllFindingsUnsendable, match="3 findings under scheme max"):
+        run(fake, [finding(i, first_detected_at=None) for i in range(3)])
+    assert [p for m, p in fake.request_log if m == "POST"] == []
+
+
+def test_nothing_selected_is_quiet(fake):
+    ctx = run(fake, [])
+    assert not any(e[0] == "send" for e in ctx.events)
+
+
+def test_refused_on_auth():  # -delivery-5
+    fake = FakeTrustCenter([7], [ApiKey("other")])
+    with pytest.raises(DeliveryFailed, match="account check failed: status 401"):
+        run(fake, [finding(1)])
+
+
+def test_publish_off(fake):  # -delivery-6
+    ctx = run(fake, [finding(1)], settings={**SETTINGS, "publish_report": False})
+    assert [e[1] for e in ctx.events if e[0] == "send"] == ["ingest"]
+
+
+def test_key_never_in_failure_text():  # -credential-4
+    fake = FakeTrustCenter([7], [ApiKey(KEY)])
+    with pytest.raises(DeliveryFailed) as info:
+        run(fake, [finding(1)], settings={**SETTINGS, "system_id": 999})  # 404 envelope
+    assert KEY not in str(info.value)
+
+
+def test_io_bounded_by_deadline():  # -delivery-8
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+    held: list[socket.socket] = []
+    threading.Thread(target=lambda: held.append(listener.accept()[0]), daemon=True).start()
+    ctx = Ctx(dry_run=True, deadline_at=datetime.now(UTC) + timedelta(seconds=1))
+    client = TrustCenterClient({"api_key": KEY, "base_url": f"http://127.0.0.1:{port}"}, ctx.deadline_at)
+    start = datetime.now(UTC)
+    response = client.request("GET", "/api/auth/profile/")
+    assert response.timed_out and (datetime.now(UTC) - start) < timedelta(seconds=5)
+    listener.close()

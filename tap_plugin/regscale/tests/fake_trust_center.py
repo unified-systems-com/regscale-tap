@@ -100,6 +100,10 @@ REQUIRED_FIELDS = ("source", "external_id", "title", "severity", "first_seen_at"
 _BASE = r"^/api/v1/fedramp/20x/systems/(?P<system_id>[^/]+)/vdr/findings/"
 _INGEST_RE = re.compile(_BASE + r"ingest/$")
 _LIST_RE = re.compile(_BASE + r"$")
+# schema: paths./api/v1/fedramp/20x/systems/{system_id}/vdr/publish/.post (201 VDRReportPublishResponse)
+_PUBLISH_RE = re.compile(r"^/api/v1/fedramp/20x/systems/(?P<system_id>[^/]+)/vdr/publish/$")
+# schema: paths./api/auth/profile/.get (200 Profile)
+_PROFILE_PATH = "/api/auth/profile/"
 
 # Field constraints copied from components.schemas.VDRFindingResponse.properties
 # for the properties a record can carry (readOnly and server-derived ones are
@@ -193,6 +197,10 @@ class ApiKey:
     # different tenant is refused (403)"; None = not tenant-bound
     tenant_schema: str | None = None
     name: str = ""
+    # schema: apiKeyAuth.description — "A key acts with its owner's role on every endpoint".
+    owner_id: int = 1
+    # schema: vdr/publish description — "CanManageContent permission"; whether the owner holds it.
+    can_manage_content: bool = True
 
 
 def _now() -> str:
@@ -272,6 +280,9 @@ class FakeTrustCenter:
         self._next_id = 1
         # Fake-only inspection: every record as received, with its outcome.
         self.ingest_log: list[dict[str, Any]] = []
+        # Fake-only: every request as (method, path), and every published report version.
+        self.request_log: list[tuple[str, str]] = []
+        self.published: list[dict[str, Any]] = []
 
     # ---- inspection helpers (Python side, not part of the API) ----
     def findings(self, system_id: int) -> list[dict[str, Any]]:
@@ -297,11 +308,15 @@ class FakeTrustCenter:
     def _dispatch(self, environ):
         path = environ.get("PATH_INFO", "")
         method = environ["REQUEST_METHOD"]
+        with self._lock:
+            self.request_log.append((method, path))
         m_ingest = _INGEST_RE.match(path)
         m_list = None if m_ingest else _LIST_RE.match(path)
-        if not (m_ingest or m_list):
+        m_publish = None if (m_ingest or m_list) else _PUBLISH_RE.match(path)
+        is_profile = path == _PROFILE_PATH
+        if not (m_ingest or m_list or m_publish or is_profile):
             return self._error(404, "not_found", "Not found.")
-        if m_ingest and method != "POST" or m_list and method != "GET":
+        if (m_ingest or m_publish) and method != "POST" or (m_list or is_profile) and method != "GET":
             # schema: ingest/ documents only post; findings/ documents only get.
             return self._error(405, "method_not_allowed", f'Method "{method}" not allowed.')
 
@@ -331,8 +346,11 @@ class FakeTrustCenter:
         if key.tenant_schema and key.tenant_schema != self.tenant_schema:
             return self._error(403, "permission_denied", "Credential is bound to a different tenant.")
 
+        if is_profile:
+            # schema: components.schemas.Profile — the key's owner. Only id and username are modelled.
+            return "200 OK", {"id": key.owner_id, "username": f"user-{key.owner_id}"}
         try:
-            system_id = int((m_ingest or m_list).group("system_id"))
+            system_id = int((m_ingest or m_list or m_publish).group("system_id"))
         except ValueError:
             system_id = None  # schema: path param system_id is {"type": "integer"}
         if m_ingest and key.scope != INGEST_SCOPE:
@@ -343,6 +361,18 @@ class FakeTrustCenter:
             # schema: PolicyApiErrorEnvelope — "non-disclosure (404)". UNDOCUMENTED: check order.
             return self._error(404, "not_found", "Not found.")
 
+        if m_publish:
+            if not key.can_manage_content:
+                # schema: vdr/publish — CanManageContent permission; UNDOCUMENTED: status, fake uses 403.
+                return self._error(403, "permission_denied", "You do not have permission to perform this action.")
+            # schema: VDRReportPublishResponse. UNDOCUMENTED: what the report contains; the fake
+            # records a version and the finding count only.
+            with self._lock:
+                version = {"id": len(self.published) + 1, "kind": "vdr", "system": system_id,
+                           "finding_count": len(self._store[system_id])}
+                self.published.append(version)
+            return "201 Created", {"artifact": version, "schema_valid": True, "errors": [], "warnings": [],
+                                   "unassigned_findings_excluded": 0, "unassigned_findings": 0}
         if m_ingest:
             return self._ingest(environ, system_id, key)
         return self._list(environ, system_id)

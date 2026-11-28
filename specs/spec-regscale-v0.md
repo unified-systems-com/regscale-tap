@@ -99,7 +99,7 @@ One envelope kind, `regscale_trust_center`. Following `req-tap-cares-runconfig-c
 
 Trust Center's `apiKeyAuth` scheme states that "A key acts with its owner's role on every endpoint", and that a purpose scope is an extra grant ingest endpoints require (*documented*). So the key needs scope `ingest.vdr.write` for ingest, and an owner with the CanManageContent role when the configuration publishes. A key bound with `allowed_source` "rejects a record whose 'source' is not this value" (*documented*). That's why the configuration sends one source value.
 
-At run start, before the first send, the emitter calls `GET /api/auth/profile/` and passes `ctx.confirm_account("<base_url host>:<tenant_schema or '-'>:<profile.id>")`. The tenant is part of the identity, because on a shared host a profile id is only unique within its tenant. A run whose key now belongs to another user than the series' previous run ends misconfigured without sending (`req-tap-cares-runconfig-credential-5`, `-6`).
+At run start, before the first send and only when the run isn't a dry run (`ctx.dry_run` false; a dry run contacts nothing, regscale-tap#4), the emitter calls `GET /api/auth/profile/` and passes `ctx.confirm_account("<base_url host>:<tenant_schema or '-'>:<profile.id>")`. The tenant is part of the identity, because on a shared host a profile id is only unique within its tenant. A run whose key now belongs to another user than the series' previous run ends misconfigured without sending (`req-tap-cares-runconfig-credential-5`, `-6`).
 
 #### Implementation
 
@@ -238,7 +238,7 @@ There is one attempt per operation, with no retries in v0 (`req-tap-cares-v0-emi
 | ACID | Title | Status | Description | Notes |
 | --- | --- | :---: | --- | --- |
 | req-regscale-delivery-1 | Recorded Before Sent | Proposed | For every request the fake receives, an attempt record exists that was committed before the request. | |
-| req-regscale-delivery-2 | Dry Run Sends Nothing | Proposed | With the permit not proceeding, the fake receives no request. | |
+| req-regscale-delivery-2 | Dry Run Sends Nothing | Proposed | In a dry run the fake receives no request at all, `/api/auth/profile/` included, and `confirm_account` isn't called. | regscale-tap#4 |
 | req-regscale-delivery-3 | Counts Recorded | Proposed | A 202 with 3 accepted, 2 created and none rejected records `delivered`, accepted 3, and counts `created` 2, `gap_fill_only` 0, `unsendable` 0. | |
 | req-regscale-delivery-4 | Partial On Rejection | Proposed | A 202 with one rejected record records `partial`, and the failure text names its index and error. | |
 | req-regscale-delivery-5 | Refused On Auth | Proposed | A wrong key records `refused` with status 401, and no publish is attempted. | |
