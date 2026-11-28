@@ -24,9 +24,10 @@ class TrustCenterVdrEmitter(EmitterBase):
     """Sends a TAP instance's VDR findings to one RegScale Trust Center system."""
 
     EMITTER_VERSION: ClassVar[int] = 1
-    # PROPOSED, NOT APPROVED: sized from the measured run against the fake and the field box, and
-    # approved by George before the first release (req-regscale-emitter-4,
-    # no-arbitrary-limits-without-asking). Until then this placeholder is only for the local demo stack.
+    # Approved for v0 by George (Q129, 2026-11-28; req-regscale-emitter-4). Measured: a full send of
+    # 94 playground findings to the loopback fake took ~0.55 s. Re-measured on the field box against
+    # the real Trust Center before release; a real run far below this goes back to George as a
+    # proposed tighter value.
     DEADLINE: ClassVar[timedelta] = timedelta(minutes=10)
     SECRET_KIND: ClassVar[str] = "regscale_trust_center"
     SECRET_SCHEMA: ClassVar[str] = "tap_plugin.regscale:schemas/regscale_trust_center.schema.json"

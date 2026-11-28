@@ -68,7 +68,7 @@ Neither overlap is allowed. Two runs of one configuration would race each other'
 
 - `tap_plugin/regscale/emitters/trust_center_vdr.py`: `class TrustCenterVdrEmitter(EmitterBase)` declaring, in its own body:
   - `EMITTER_VERSION = 1`;
-  - `DEADLINE`: a `timedelta` sized from the measured duration of a full run against the fake and the field box, and approved by George before the first release (`no-arbitrary-limits-without-asking`). The PR that sets it states the measurement;
+  - `DEADLINE`: 10 minutes, approved for v0 (Q129). Its only measurement so far is the loopback fake: a full send of 94 playground findings took about 0.55 s (*observed*, 2026-11-28). The field box re-measures it against the real Trust Center before release, and a real run far below 10 minutes goes back to George as a proposed tighter value (`no-arbitrary-limits-without-asking`). The PR that sets it states the measurement;
   - `SECRET_KIND = "regscale_trust_center"` and `SECRET_SCHEMA = "tap_plugin.regscale:schemas/regscale_trust_center.schema.json"`;
   - `CONFIG_SCHEMA` and `CONFIG_SCHEMA_VERSION = 1` (`req-regscale-configuration`);
   - `OVERLAP_WITHIN_CONFIGURATION = False` and `OVERLAP_ACROSS_CONFIGURATIONS = False`.
