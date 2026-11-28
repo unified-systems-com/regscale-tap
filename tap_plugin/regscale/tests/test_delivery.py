@@ -179,3 +179,35 @@ def test_io_bounded_by_deadline():  # -delivery-8
     response = client.request("GET", "/api/auth/profile/")
     assert response.timed_out and (datetime.now(UTC) - start) < timedelta(seconds=5)
     listener.close()
+
+
+# --- the self-test (Q128a) ------------------------------------------------------------------
+
+
+def _self_test(fake: FakeTrustCenter, key: str = KEY):
+    from tap_plugin.regscale.self_test import run_self_test
+
+    with fake.serve() as base:
+        return run_self_test({"api_key": key, "base_url": base})
+
+
+def test_self_test_ready(fake):
+    result = _self_test(fake)
+    assert result.status == "ready" and result.checks[0].context["profile_id"] == 42
+    assert fake.request_log == [("GET", "/api/auth/profile/")]  # one read, nothing written
+
+
+def test_self_test_bad_key_is_misconfigured(fake):
+    result = _self_test(fake, key="wrong")
+    assert result.status == "misconfigured" and "wrong" not in result.checks[0].message
+
+
+def test_self_test_unreachable_is_error():
+    from tap_plugin.regscale.self_test import run_self_test
+
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()  # nothing listening
+    result = run_self_test({"api_key": KEY, "base_url": f"http://127.0.0.1:{port}"})
+    assert result.status == "error"

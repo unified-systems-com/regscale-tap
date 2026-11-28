@@ -9,12 +9,14 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from tap_cares.emitters import EmitterBase
+from tap_cares.emitters import EmitterBase, EmitterConfig
 
 from tap_plugin.regscale.delivery import TrustCenterClient, deliver
 from tap_plugin.regscale.payload import SEVERITIES, build_records, read_grid
+from tap_plugin.regscale.self_test import run_self_test
 
 if TYPE_CHECKING:
+    from tap_cares.collectors.readiness import CollectorSelfTestResult
     from tap_cares.emission import EmissionContext
 
 
@@ -69,6 +71,11 @@ class TrustCenterVdrEmitter(EmitterBase):
             },
         },
     }
+
+    @classmethod
+    def self_test(cls, config: EmitterConfig) -> CollectorSelfTestResult:
+        """One read-only profile call: the key works and reaches its Trust Center (req-regscale-credential, Q128a)."""
+        return run_self_test(config.secret_data)
 
     def emit(self, ctx: EmissionContext) -> None:
         settings = self.config.settings

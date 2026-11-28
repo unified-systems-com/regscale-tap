@@ -112,7 +112,7 @@ At run start, before the first send and only when the run isn't a dry run (`ctx.
 | `ca_bundle` | Optional PEM text. When set, it is the only trust store. |
 | `tenant_schema` | Optional. Sent as `X-Tenant-Schema` on every request, for a shared host where authentication needs it. Absent means the header is not sent. |
 
-When core adds an emitter `self_test(cls, config)` (asked of George by cares-config, 2026-11-28), the plugin implements it as the same profile call. Until then there is no liveness check, and the run-start check is the only one.
+**Self-test (George, Q128a).** `self_test(cls, config)` is the same profile call: one read-only request, no writes, bounded by core's `LIVE_CHECK_TIMEOUT_SECONDS`, as the house standard for self-tests sets (`spec-tap-cares-collector.md` § Live Check Boundary). A refused key is `misconfigured`, and an unreachable host or a timeout is `error`. Core runs it as phase 1 of every emission, dry runs included, and as the whole of a `--self-test` run. So a dry run makes exactly this one read and nothing else. The account check in `emit` stays separate, because `confirm_account` needs the run's context, and it's skipped in a dry run.
 
 #### Acceptance Criteria
 
@@ -238,7 +238,8 @@ There is one attempt per operation, with no retries in v0 (`req-tap-cares-v0-emi
 | ACID | Title | Status | Description | Notes |
 | --- | --- | :---: | --- | --- |
 | req-regscale-delivery-1 | Recorded Before Sent | Proposed | For every request the fake receives, an attempt record exists that was committed before the request. | |
-| req-regscale-delivery-2 | Dry Run Sends Nothing | Proposed | In a dry run the fake receives no request at all, `/api/auth/profile/` included, and `confirm_account` isn't called. | regscale-tap#4 |
+| req-regscale-delivery-2 | Dry Run Writes Nothing | Proposed | In a dry run, `emit` makes no request, and `confirm_account` isn't called. The only request the fake receives is the self-test's one profile read. | regscale-tap#4, relaxed for the self-test by Q128a |
+| req-regscale-credential-5 | Self-Test Is One Read | Proposed | `self_test` makes exactly one `GET /api/auth/profile/`. A good key is `ready`; a refused key is `misconfigured` with the key not in the message; no listener is `error`. | Q128a |
 | req-regscale-delivery-3 | Counts Recorded | Proposed | A 202 with 3 accepted, 2 created and none rejected records `delivered`, accepted 3, and counts `created` 2, `gap_fill_only` 0, `unsendable` 0. | |
 | req-regscale-delivery-4 | Partial On Rejection | Proposed | A 202 with one rejected record records `partial`, and the failure text names its index and error. | |
 | req-regscale-delivery-5 | Refused On Auth | Proposed | A wrong key records `refused` with status 401, and no publish is attempted. | |
