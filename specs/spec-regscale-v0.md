@@ -121,7 +121,7 @@ When core adds an emitter `self_test(cls, config)` (asked of George by cares-con
 | req-regscale-credential-1 | Kind Declared | Proposed | `SECRET_KIND` and `SECRET_SCHEMA` resolve, and an envelope missing `api_key` or `base_url`, or with an extra key, fails validation before the emitter runs. | |
 | req-regscale-credential-2 | Account Confirmed First | Proposed | The emitter calls `confirm_account` before its first `record_send`. A host, tenant or profile id different from the previous run's ends the run misconfigured, and no ingest is attempted. Two tenants on one host with the same profile id give different identities. | |
 | req-regscale-credential-3 | Tenant Header Only When Set | Proposed | With `tenant_schema` absent, no request carries `X-Tenant-Schema`; with it set, every request does. | |
-| req-regscale-credential-4 | Nothing Persisted | Proposed | No grid node, log line or attempt record contains `api_key`. | |
+| req-regscale-credential-4 | Nothing Persisted | Proposed | No grid node, log line or attempt record contains `api_key`, including when the fake echoes the key back in a rejected record's `error` and in an error envelope's `message`. | Reflection through response text is the case to test. |
 
 ### The Run Configuration
 
@@ -222,12 +222,14 @@ Each run makes at most two requests: one ingest of every record, then, when `pub
 | response | outcome | recorded |
 | --- | --- | --- |
 | 202, `rejected` empty | `delivered` | `accepted`; `counts` `{created, gap_fill_only, unsendable}` (`gap_fill_only` as a count of its indexes) |
-| 202, `rejected` not empty | `partial` | as above, plus `rejected` as a count; each rejected index and error goes in the job's failure text |
-| 400, 401, 403, 404 | `refused` | `response_status`; the response body's error in the failure text |
+| 202, `rejected` not empty | `partial` | as above, plus `rejected` as a count; each rejected `index` and `error` goes in the job's failure text (see Failure text) |
+| 400, 401, 403, 404 | `refused` | `response_status`; the error envelope's `code` and `message` in the failure text (see Failure text) |
 | 5xx, timeout, connection reset after the request was sent | `unknown` | `response_status` when there is one |
 
 5. **Complete ingest gate.** The ingest is complete when its outcome is `delivered`, `accepted` equals the number of records sent, and the counts `gap_fill_only` and `unsendable` are both 0. A response that accepts fewer records than were sent without listing them in `rejected` is incomplete too: a record that goes missing silently still blocks the publish. Only then, and only when `publish_report` is set: `permit = ctx.record_send("publish")`, then `POST {base_url}/api/v1/fedramp/20x/systems/{system_id}/vdr/publish/`. Record it the same way, with the returned artifact id as `remote_reference`. An incomplete ingest makes no publish request, and the job's failure text names what blocked it (rejected, unaccounted-for, gap-fill-only or unsendable records, with their counts). The report Trust Center already holds stays as it was.
 6. `ctx.record_versions(payload_format="trust-center-vdr-ingest", destination_api="trust-center-api-v1")`.
+
+**Failure text.** Only fields the Trust Center schema documents are copied from a response into the job's failure text: a rejected record's `index` and `error` (`VDRIngestRejectedRecordResponse`), and the standard error envelope's `code`, `message` and `request_id` (`ErrorEnvelopeDetail`). Nothing else is copied: no raw body, no headers, no other fields. Before it's recorded, every occurrence of the envelope's `api_key` in that text is replaced with `[redacted]`, so a destination that echoes the key can't put it on the grid. The text isn't truncated (no limit is set, per `req-tap-cares-v0-emitter`'s uncapped failure text).
 
 There is one attempt per operation, with no retries in v0 (`req-tap-cares-v0-emitter-18`). Core can't cut a socket that's already open (`req-tap-cares-v0-emitter-15`), so the emitter bounds its own I/O by the run's deadline. Each request's connect and read timeout is the time left until `ctx.deadline_at`, measured when the request starts. That adds no new number: `DEADLINE` stays the only bound, and a stalled Trust Center can't hold a worker past it. A request whose timeout fires records `unknown`. A non-empty `gap_fill_only` means the key isn't bound to the configured source, so those records only filled blank fields. The run records the count. The ingest outcome stays `delivered`, because Trust Center accepted the records, but the ingest isn't complete, so step 5 doesn't publish.
 
