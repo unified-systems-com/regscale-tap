@@ -1,0 +1,32 @@
+# Identity chain (pre-boot conformance gate enforces agreement):
+#   slug = "regscale"  ·  distribution = "regscale-tap"  ·  import namespace = "tap_plugin.regscale"
+#   entry-point key = "regscale"
+# Spec: specs/spec-regscale-v0.md.
+[project]
+name = "regscale-tap"
+description = "TAP RegScale plugin — emits a TAP instance's FedRAMP 20x VDR findings to a RegScale Trust Center."
+requires-python = ">=3.14"
+dynamic = ["version"]
+# requests is already a TAP core dependency (core ships no transport of its own; an emitter uses
+# what is on the instance, req-tap-cares-v0-emitter-16). Declared here because this plugin imports it.
+dependencies = ["compliance-core-tap", "fedramp-20x-vdr-tap", "requests>=2.34.2,<3"]
+
+[project.entry-points."tap.plugins"]
+regscale = "tap_plugin.regscale.apps:RegscaleConfig"
+
+# The plugin's OWN dev closure (PEP 735), so its suite runs in a bare checkout. Never installed by boot.
+[dependency-groups]
+dev = ["pytest>=8.3", "pytest-django>=4.9", "factory-boy>=3.3"]
+
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+source = "vcs"
+
+[tool.hatch.version.raw-options]
+fallback_version = "0.0.0"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["tap_plugin/regscale"]

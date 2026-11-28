@@ -73,7 +73,7 @@ Neither overlap is allowed. Two runs of one configuration would race each other'
   - `CONFIG_SCHEMA` and `CONFIG_SCHEMA_VERSION = 1` (`req-regscale-configuration`);
   - `OVERLAP_WITHIN_CONFIGURATION = False` and `OVERLAP_ACROSS_CONFIGURATIONS = False`.
 - `tap_plugin/regscale/apps.py`: `RegscaleConfig.ready()` calls `register_emitter`.
-- HTTP goes through the plugin's own client: `urllib3` pinned in `pyproject.toml`, with `trust_env` off and redirects off. The CA bundle comes from the envelope when set.
+- HTTP goes through `requests`, which TAP core already ships (George, Q126b: no new dependency), declared in `pyproject.toml`. Each request uses a `requests.Session` with `trust_env = False` and `allow_redirects=False`; `verify` is the envelope's CA bundle when set.
 - `on_abort` is not implemented. Trust Center has no delivery to undo, because an ingest is idempotent.
 - The manifest declares `depends_on` `compliance_core` and `fedramp_20x_vdr` (vocabulary dependencies: the emitter reads their types), and `[fips] status = "compatible"`.
 
