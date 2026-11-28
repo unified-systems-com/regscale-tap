@@ -1,0 +1,349 @@
+# RegScale Plugin Specification
+
+**`regscale` is a TAP emitter plugin. On a schedule, under a run configuration an operator creates and arms, it sends a TAP instance's FedRAMP 20x VDR findings to one RegScale Trust Center system, one ingest record per finding. It then asks Trust Center to publish its Vulnerability Detail Report from them.**
+
+## Plugin Identity
+
+| Field | Value |
+| --- | --- |
+| Slug | `regscale` |
+| Display name | TAP RegScale |
+| Description | Emits a TAP instance's FedRAMP 20x VDR findings to a RegScale Trust Center, one ingest record per finding, and has Trust Center publish its Vulnerability Detail Report. |
+| Kind | Leaf plugin: reads compliance_core findings and vulnerabilities and fedramp_20x_vdr evaluations; consumed by any product line that reports VDR to RegScale. Ships one emitter and no TAP-managed types. |
+
+This plugin ships no TAP-managed types, so it has no default dimensions.
+
+## Philosophy
+
+RegScale's Trust Center is the government-facing face of a FedRAMP 20x offering: its VDR posture, its Vulnerability Detail Report and its VDR submission package are all built from findings it holds. TAP already holds those findings, along with their VDR evaluations. This plugin moves them across, and that is all it does.
+
+What it deliberately does not do:
+
+- **Decide anything RegScale decides.** Risk acceptance, false positives, deviations, PAIN confirmation and triage stay in RegScale's own workflow. This plugin sends what TAP observed and evaluated, and never reads a decision back.
+- **Build the FedRAMP CR26 documents.** TAP building its own VDR documents is the VDR export in `fedramp_20x_vdr`. Here Trust Center publishes its own report from the findings it ingested.
+- **Talk to RegScale Core.** v0 is Trust Center only. A Core adapter is Backlog.
+- **Bring a transport into core.** The plugin brings its own HTTP client (`req-tap-cares-v0-emitter-16`).
+
+**Three states, never two.** An unset VDR factor is sent as unset, never as a guessed value. Trust Center reads an unset internet-reachable factor as reachable and an unset PAIN as N5, which is the same worst case TAP's VDR rules use. A finding that has no CVSS score is sent at the severity its configuration names for unscored findings, and its record says the severity was unscored (`req-regscale-payload`). The fake implements only what the Trust Center schema documents. Everything else is listed as unverified until the field box confirms it.
+
+**Provenance markers.** *Documented* claims come from Trust Center's OpenAPI 3.0.3 schema, read 2026-11-24 to 2026-11-28 from `https://api.trust.regscale.com/api/v1/schema/`. *Designed* claims are this spec's choices. Nothing here has been *observed* against a live Trust Center yet; the field-box check is `req-regscale-remediation-2`.
+
+## Goals
+
+| # | Name | Description |
+| --- | --- | --- |
+| 1 | Findings Reach The Trust Center | Every finding TAP evaluated under the configured VDR scheme is in the Trust Center system after a run, with its title, severity, first-seen time, status and VDR factors. |
+| 2 | Idempotent And Closing | Re-sending an unchanged finding creates nothing. A finding TAP has seen resolved is sent as remediated. |
+| 3 | Operator-Owned Destination | Nothing is sent until an operator has created the run configuration and armed it, and any change to it disarms it again. |
+| 4 | Proven Before The Field | A docs-faithful fake carries the whole cycle in tests, and the gaps in the docs are named. |
+
+## Requirements
+
+| RID | Name | Status | Notes |
+| --- | --- | --- | --- |
+| req-regscale-emitter | [The Emitter](#the-emitter) | Proposed | One configurable emitter, `regscale:trust_center_vdr`, on core's emitter primitive. |
+| req-regscale-credential | [The Credential](#the-credential) | Proposed | One envelope kind holding the key, base URL, optional CA and optional tenant header; the account is confirmed at run start. |
+| req-regscale-configuration | [The Run Configuration](#the-run-configuration) | Proposed | System id, source value, VDR scheme, whether to publish, and the severity for unscored findings, at schema version 1. |
+| req-regscale-payload | [Finding To Ingest Record](#finding-to-ingest-record) | Proposed | The mapping from a finding and its evaluation to one ingest record, with unset kept unset. |
+| req-regscale-delivery | [Delivery](#delivery) | Proposed | Record before send, one ingest request then one publish request per run, and the 202 mapped to an outcome. |
+| req-regscale-remediation | [Closing Remediated Findings](#closing-remediated-findings) | Proposed | A resolved finding is sent as remediated by ingest, and the field box confirms whether ingest honours it. |
+| req-regscale-fake | [The Fake Trust Center](#the-fake-trust-center) | Proposed | A pure-stdlib fake built from the schema, plus an end-to-end test run as an operator. |
+| req-regscale-core-adapter | [RegScale Core Adapter](#regscale-core-adapter) | Backlog | The same findings sent to RegScale Core. |
+| req-regscale-poam | [POA&M Ingest](#poam-ingest) | Backlog | Trust Center's `ingest.poam.write` scope. |
+| req-regscale-batching | [Request Batching](#request-batching) | Backlog | Splitting the ingest into several requests, only once a measurement shows one request is too big. |
+
+### The Emitter
+
+----
+
+RID: `req-regscale-emitter`
+
+Status: `Proposed`
+
+One emitter, registered at app `ready()` with `register_emitter("trust_center_vdr", TrustCenterVdrEmitter, scope="regscale", name="Trust Center VDR", description=...)`. It is configurable: an operator makes its run configuration under `cares.configure`, arms it under `cares.arm_emitters` and schedules it under `cares.schedule_emitters`. The plugin seeds no configuration and no schedule (`req-tap-cares-runconfig-not-configurable`).
+
+Neither overlap is allowed. Two runs of one configuration would race each other's ingest and publish. Two configurations would normally point at different systems, but two that point at the same system would race the same way, and nothing in v0 needs that concurrency.
+
+#### Implementation
+
+- `tap_plugin/regscale/emitters/trust_center_vdr.py`: `class TrustCenterVdrEmitter(EmitterBase)` declaring, in its own body:
+  - `EMITTER_VERSION = 1`;
+  - `DEADLINE`: a `timedelta` sized from the measured duration of a full run against the fake and the field box, and approved by George before the first release (`no-arbitrary-limits-without-asking`). The PR that sets it states the measurement;
+  - `SECRET_KIND = "regscale_trust_center"` and `SECRET_SCHEMA = "tap_plugin.regscale:schemas/regscale_trust_center.schema.json"`;
+  - `CONFIG_SCHEMA` and `CONFIG_SCHEMA_VERSION = 1` (`req-regscale-configuration`);
+  - `OVERLAP_WITHIN_CONFIGURATION = False` and `OVERLAP_ACROSS_CONFIGURATIONS = False`.
+- `tap_plugin/regscale/apps.py`: `RegscaleConfig.ready()` calls `register_emitter`.
+- HTTP goes through the plugin's own client: `urllib3` pinned in `pyproject.toml`, with `trust_env` off and redirects off. The CA bundle comes from the envelope when set.
+- `on_abort` is not implemented. Trust Center has no delivery to undo, because an ingest is idempotent.
+- The manifest declares `depends_on` `compliance_core` and `fedramp_20x_vdr` (vocabulary dependencies: the emitter reads their types), and `[fips] status = "compatible"`.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-regscale-emitter-1 | Registers | Proposed | After app ready, `regscale:trust_center_vdr` is registered, and core's declaration check accepts the class. | |
+| req-regscale-emitter-2 | No Overlap | Proposed | Both overlap declarations are `False` in the class's own body. | |
+| req-regscale-emitter-3 | Seeds Nothing | Proposed | The plugin's GRIFT documents name no run configuration, `CONFIGURES` edge or schedule for the emitter. | |
+| req-regscale-emitter-4 | Deadline Stated | Proposed | `DEADLINE` is set and its PR states the measurement it was sized from. | |
+| req-regscale-emitter-5 | Unarmed Is Dry | Proposed | With the configuration unarmed, a run makes no request to Trust Center, and its job records `dry_run_reason` `unarmed`. | Core behaviour, proven against this emitter. |
+
+### The Credential
+
+----
+
+RID: `req-regscale-credential`
+
+Status: `Proposed`
+
+One envelope kind, `regscale_trust_center`. Following `req-tap-cares-runconfig-credential-6`, it holds only what reaching and authenticating to the Trust Center needs. What to send, and to which system, is in the configuration.
+
+Trust Center's `apiKeyAuth` scheme states that "A key acts with its owner's role on every endpoint", and that a purpose scope is an extra grant ingest endpoints require (*documented*). So the key needs scope `ingest.vdr.write` for ingest, and an owner with the CanManageContent role when the configuration publishes. A key bound with `allowed_source` "rejects a record whose 'source' is not this value" (*documented*). That's why the configuration sends one source value.
+
+At run start, before the first send, the emitter calls `GET /api/auth/profile/` and passes `ctx.confirm_account("<base_url host>:<tenant_schema or '-'>:<profile.id>")`. The tenant is part of the identity, because on a shared host a profile id is only unique within its tenant. A run whose key now belongs to another user than the series' previous run ends misconfigured without sending (`req-tap-cares-runconfig-credential-5`, `-6`).
+
+#### Implementation
+
+`tap_plugin/regscale/schemas/regscale_trust_center.schema.json` (JSON Schema 2020-12, `additionalProperties: false`):
+
+| field | meaning |
+| --- | --- |
+| `api_key` | Required, non-empty. Sent as `X-API-Key`. Scope `ingest.vdr.write`. |
+| `base_url` | Required, `format: uri`, `https` scheme. The Trust Center API root, for example `https://api.trust.regscale.com`. |
+| `ca_bundle` | Optional PEM text. When set, it is the only trust store. |
+| `tenant_schema` | Optional. Sent as `X-Tenant-Schema` on every request, for a shared host where authentication needs it. Absent means the header is not sent. |
+
+When core adds an emitter `self_test(cls, config)` (asked of George by cares-config, 2026-11-28), the plugin implements it as the same profile call. Until then there is no liveness check, and the run-start check is the only one.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-regscale-credential-1 | Kind Declared | Proposed | `SECRET_KIND` and `SECRET_SCHEMA` resolve, and an envelope missing `api_key` or `base_url`, or with an extra key, fails validation before the emitter runs. | |
+| req-regscale-credential-2 | Account Confirmed First | Proposed | The emitter calls `confirm_account` before its first `record_send`. A host, tenant or profile id different from the previous run's ends the run misconfigured, and no ingest is attempted. Two tenants on one host with the same profile id give different identities. | |
+| req-regscale-credential-3 | Tenant Header Only When Set | Proposed | With `tenant_schema` absent, no request carries `X-Tenant-Schema`; with it set, every request does. | |
+| req-regscale-credential-4 | Nothing Persisted | Proposed | No grid node, log line or attempt record contains `api_key`, including when the fake echoes the key back in a rejected record's `error` and in an error envelope's `message`. | Reflection through response text is the case to test. |
+
+### The Run Configuration
+
+----
+
+RID: `req-regscale-configuration`
+
+Status: `Proposed`
+
+What to send, and where in the Trust Center. Every field is required, and none is defaulted (`explicit-over-silent-defaults`).
+
+#### Implementation
+
+`CONFIG_SCHEMA`, version 1, form-safe, with no secret-typed fields:
+
+| field | meaning |
+| --- | --- |
+| `system_id` | Integer, 1 or more. The Trust Center system the findings go to: `{system_id}` in the ingest path. |
+| `source` | String, 1 to 64 characters of `[a-z0-9_.-]`. The `source` on every ingest record. It must equal the key's `allowed_source` when the key is bound. Changing it puts every finding in a new namespace, because Trust Center is idempotent on `(source, external_id)`. The findings sent under the old value stay open in Trust Center, and nothing here closes them. The editor description says so: to change the source, make a new configuration and close the old namespace in RegScale. |
+| `vdr_scheme` | String, 1 to 64 characters. The `fedramp_20x_vdr` evaluation scheme whose evaluations select and describe the findings sent, for example `max`. |
+| `publish_report` | Boolean. Whether the run calls `vdr/publish` after a complete ingest (`req-regscale-delivery`). |
+| `unscored_severity` | One of `critical`, `high`, `medium`, `low`, `informational`. The severity sent for a finding none of whose vulnerabilities has a CVSS score (`req-regscale-payload`). It is required and has no default: each configuration states how it reports an unknown. The editor description notes that `critical` matches TAP's worst-case reading of unset VDR factors. |
+
+Migrations go in `CONFIG_MIGRATIONS = {2: step_1_to_2, ...}` when a later version needs one. Tests use core's `assert_config_schema` and `assert_migrates`.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-regscale-configuration-1 | Schema Valid | Proposed | `assert_config_schema(TrustCenterVdrEmitter)` passes. | |
+| req-regscale-configuration-2 | All Required | Proposed | A configuration missing any of the five fields, or with `unscored_severity` outside its five values, or with `system_id` below 1, is refused at save. | Core validates; the test proves the schema says so. |
+| req-regscale-configuration-3 | An Edit Disarms | Proposed | Changing any field makes the next run `arm_stale`, with no request made. | Core behaviour, proven against this emitter. |
+
+### Finding To Ingest Record
+
+----
+
+RID: `req-regscale-payload`
+
+Status: `Proposed`
+
+The findings sent are every `compliance_core__compliance_finding` with a `fedramp_20x_vdr__vdr_evaluation` under the configured `vdr_scheme`, matched on the evaluation's `(finding_source, finding_source_key)`. That includes open and resolved findings: every open finding is reported each period, and a resolved one is what closes it in Trust Center (`req-regscale-remediation`). Each becomes one ingest record. The run reads the grid when it starts, and the record is a pure function of what it read.
+
+#### Implementation
+
+`tap_plugin/regscale/payload.py`, `build_records(scheme) -> list[dict]`:
+
+| ingest field | from |
+| --- | --- |
+| `source` | The configuration's `source`. |
+| `external_id` | The finding's `source` + `":"` + `source_key`, verbatim. It never changes for a finding, because Trust Center is idempotent on `(source, external_id)`. |
+| `title` | The finding's `name`, else its `summary`, else its `external_id`. |
+| `description` | The finding's `description`, when not empty. |
+| `severity` | From the highest `cvss_score` among the finding's `CONCERNS_COMPLIANCE_VULNERABILITY` vulnerabilities, in the CVSS v3.1 qualitative bands (FIRST.org: 9.0–10.0 `critical`, 7.0–8.9 `high`, 4.0–6.9 `medium`, 0.1–3.9 `low`, 0.0 `informational`). With no scored vulnerability, the configuration's `unscored_severity`, and `raw_payload.severity_basis` is `unscored`; otherwise it's `cvss`. |
+| `first_seen_at` | The finding's `first_detected_at`. A finding with none is not sent, and the run counts it as `unsendable` (see below). |
+| `status` | `open` for an open finding, `remediated` for a resolved one (`req-regscale-remediation`). |
+| `likely_exploitable` | The evaluation's `likely_exploitable` when set. Omitted when null. |
+| `internet_reachable` | The evaluation's `internet_reachable` when set. Omitted when null. |
+| `cve_ids` | The `vuln_id` and the `aliases` of the finding's vulnerabilities that begin `CVE-`, sorted and de-duplicated. Omitted when there are none. |
+| `detection_method` | `scan`. |
+| `detection_source` | The finding's `source`. |
+| `raw_payload` | `{"tap_finding_id", "vdr_scheme", "severity_basis"}`. |
+
+`pain_rating` is never sent, because `fedramp_20x_vdr` cannot set PAIN in v0, and Trust Center defaults it to N5.
+
+**Unsendable findings.** Ingest requires `first_seen_at`, and TAP never invents it (`req-compliance-core-finding-detection`). A finding with no `first_detected_at` is left out of the request. The run records how many were left out as the count `unsendable` (`req-regscale-delivery`).
+
+**What is not linked.** The emission job carries no `EMITTED_PAYLOAD` edge per finding. A daily run over every finding would grow an edge per finding per run, and the counts on the attempt already say how many were sent.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-regscale-payload-1 | One Record Per Evaluated Finding | Proposed | Three findings, two evaluated under `max` and one under another scheme, give two records with `vdr_scheme` `max`. | |
+| req-regscale-payload-2 | Stable External Id | Proposed | A finding's `external_id` is `source:source_key`, and is the same across runs and across a change to its title or status. | |
+| req-regscale-payload-3 | Severity Bands | Proposed | Scores 9.0, 8.9, 7.0, 6.9, 4.0, 3.9, 0.1 and 0.0 give `critical`, `high`, `high`, `medium`, `medium`, `low`, `low`, `informational`. With two vulnerabilities, the higher score decides. | |
+| req-regscale-payload-4 | Unscored Severity From The Configuration, Visibly | Proposed | With `unscored_severity` `critical`, a finding with no scored vulnerability is sent `critical`; with `medium`, it's sent `medium`. Either way, `raw_payload.severity_basis` is `unscored`. | |
+| req-regscale-payload-5 | Unset Kept Unset | Proposed | An evaluation with null `likely_exploitable` and `internet_reachable` gives a record without those keys. A record never carries `pain_rating`. | |
+| req-regscale-payload-6 | No Invented First Seen | Proposed | A finding with no `first_detected_at` is not in the request and is counted as `unsendable`. | |
+
+### Delivery
+
+----
+
+RID: `req-regscale-delivery`
+
+Status: `Proposed`
+
+Each run makes at most two requests: one ingest of every record, then, when `publish_report` is set and the ingest was complete, one `vdr/publish`. Publishing fails closed: Trust Center's report is government-facing, so it is published only from an ingest that left nothing out. It makes one ingest request rather than several because no measurement has shown one is too big (`req-regscale-batching`). Each request is recorded before it is sent, and sent only when core's permit proceeds.
+
+#### Implementation
+
+1. Confirm the account (`req-regscale-credential-2`).
+2. Build the records (`req-regscale-payload`). With no finding selected at all, the run concludes `not_sent` and makes no request. With findings selected but every one of them unsendable, the run makes no request and ends `failed`: the emitter raises `AllFindingsUnsendable`, whose text names the count and the scheme ("12 findings under scheme max have no first_detected_at; nothing was sent"). A run that could send nothing because the grid lacks data says so loudly, not as a quiet `not_sent`.
+3. `permit = ctx.record_send("ingest")`. If `permit.proceed` is false, which is a dry run, stop there. Otherwise `POST {base_url}/api/v1/fedramp/20x/systems/{system_id}/vdr/findings/ingest/` with body `{"findings": [...]}`.
+4. Map the response with `ctx.record_outcome(permit, outcome, response_status=..., accepted=..., rejected=..., counts=...)`:
+
+| response | outcome | recorded |
+| --- | --- | --- |
+| 202, `rejected` empty | `delivered` | `accepted`; `counts` `{created, gap_fill_only, unsendable}` (`gap_fill_only` as a count of its indexes) |
+| 202, `rejected` not empty | `partial` | as above, plus `rejected` as a count; each rejected `index` and `error` goes in the job's failure text (see Failure text) |
+| 400, 401, 403, 404 | `refused` | `response_status`; the error envelope's `code` and `message` in the failure text (see Failure text) |
+| 5xx, timeout, connection reset after the request was sent | `unknown` | `response_status` when there is one |
+
+5. **Complete ingest gate.** The ingest is complete when its outcome is `delivered`, `accepted` equals the number of records sent, and the counts `gap_fill_only` and `unsendable` are both 0. A response that accepts fewer records than were sent without listing them in `rejected` is incomplete too: a record that goes missing silently still blocks the publish. Only then, and only when `publish_report` is set: `permit = ctx.record_send("publish")`, then `POST {base_url}/api/v1/fedramp/20x/systems/{system_id}/vdr/publish/`. Record it the same way, with the returned artifact id as `remote_reference`. An incomplete ingest makes no publish request, and the job's failure text names what blocked it (rejected, unaccounted-for, gap-fill-only or unsendable records, with their counts). The report Trust Center already holds stays as it was.
+6. `ctx.record_versions(payload_format="trust-center-vdr-ingest", destination_api="trust-center-api-v1")`.
+
+**Failure text.** Only fields the Trust Center schema documents are copied from a response into the job's failure text: a rejected record's `index` and `error` (`VDRIngestRejectedRecordResponse`), and the standard error envelope's `code`, `message` and `request_id` (`ErrorEnvelopeDetail`). Nothing else is copied: no raw body, no headers, no other fields. Before it's recorded, every occurrence of the envelope's `api_key` in that text is replaced with `[redacted]`, so a destination that echoes the key can't put it on the grid. The text isn't truncated (no limit is set, per `req-tap-cares-v0-emitter`'s uncapped failure text).
+
+There is one attempt per operation, with no retries in v0 (`req-tap-cares-v0-emitter-18`). Core can't cut a socket that's already open (`req-tap-cares-v0-emitter-15`), so the emitter bounds its own I/O by the run's deadline. Each request's connect and read timeout is the time left until `ctx.deadline_at`, measured when the request starts. That adds no new number: `DEADLINE` stays the only bound, and a stalled Trust Center can't hold a worker past it. A request whose timeout fires records `unknown`. A non-empty `gap_fill_only` means the key isn't bound to the configured source, so those records only filled blank fields. The run records the count. The ingest outcome stays `delivered`, because Trust Center accepted the records, but the ingest isn't complete, so step 5 doesn't publish.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-regscale-delivery-1 | Recorded Before Sent | Proposed | For every request the fake receives, an attempt record exists that was committed before the request. | |
+| req-regscale-delivery-2 | Dry Run Sends Nothing | Proposed | With the permit not proceeding, the fake receives no request. | |
+| req-regscale-delivery-3 | Counts Recorded | Proposed | A 202 with 3 accepted, 2 created and none rejected records `delivered`, accepted 3, and counts `created` 2, `gap_fill_only` 0, `unsendable` 0. | |
+| req-regscale-delivery-4 | Partial On Rejection | Proposed | A 202 with one rejected record records `partial`, and the failure text names its index and error. | |
+| req-regscale-delivery-5 | Refused On Auth | Proposed | A wrong key records `refused` with status 401, and no publish is attempted. | |
+| req-regscale-delivery-6 | Publish Only After A Complete Ingest | Proposed | With `publish_report` set, a complete ingest is followed by exactly one `publish` attempt. With it unset, or after a `partial`, `refused` or `unknown` ingest, or one with `accepted` below the records sent, or with `gap_fill_only` or `unsendable` above 0, there is none, and the failure text names the blocking counts. | Fails closed on known omissions. |
+| req-regscale-delivery-8 | I/O Bounded By The Deadline | Proposed | Against a fake that accepts the connection and never answers, the request ends by `deadline_at` and records `unknown`, and the worker is free. | Core can't cut an open socket. |
+| req-regscale-delivery-9 | All Unsendable Is Loud | Proposed | With three selected findings and none having `first_detected_at`, the fake receives no request, and the job ends `failed` with failure text naming 3 and the scheme. With no finding selected, the job concludes `not_sent` and isn't failed. | |
+| req-regscale-delivery-7 | No Retry | Proposed | A 503 on ingest records `unknown`, and the fake receives one ingest request in that run. | |
+
+### Closing Remediated Findings
+
+----
+
+RID: `req-regscale-remediation`
+
+Status: `Proposed`
+
+Trust Center's schema documents no way for ingest to close a finding. Ingest is idempotent on `(source, external_id)`, and its records are free-form objects. The status endpoint says: "Scanners own detection via re-ingest; this PATCH is for the human-driven statuses — triage (evaluating / remediating), risk acceptance, false positive, or a manual remediated" (*documented*). So v0 closes by re-ingest: a resolved finding is sent with `status` `remediated`. `remediated_at` is sent only when TAP knows when the finding was resolved, which it doesn't in v0, because `compliance_finding` carries no resolution time. So it's omitted, and Trust Center stamps its own.
+
+If the field box shows that ingest doesn't honour `status`, closing moves to the status PATCH by a spec amendment, because the PATCH is a different, human-workflow endpoint with its own role needs. v0 doesn't build that fallback in advance.
+
+#### Implementation
+
+The `status` mapping is in `req-regscale-payload`. The field-box check is a manual procedure in `docs/field-box.md`:
+
+1. ingest one open finding;
+2. ingest it again resolved;
+3. read it back with `GET .../vdr/findings/?external_id=` and record the observed `status` and `remediated_at`, with the date.
+
+The fake stores `status` and `remediated_at` from an ingest record but applies neither, because the schema doesn't say ingest applies them. The end-to-end test asserts the record the emitter *sent*, not a closure the fake can't vouch for.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-regscale-remediation-1 | Resolved Sent Remediated | Proposed | A finding whose status moves from `open` to `resolved` between two runs is sent `remediated` in the second run, under the same `external_id`. | |
+| req-regscale-remediation-2 | Observed On The Field Box | Proposed | `docs/field-box.md` records the date and the observed `status` after a remediated re-ingest. If ingest didn't close the finding, an issue proposes the PATCH amendment. | The one claim v0 can't prove in CI. |
+
+### The Fake Trust Center
+
+----
+
+RID: `req-regscale-fake`
+
+Status: `Proposed`
+
+A test double built only from the Trust Center schema, so the plugin's tests exercise real HTTP without a network. Anything the schema doesn't document isn't built, and is listed instead.
+
+#### Implementation
+
+- `tap_plugin/regscale/tests/fake_trust_center.py`: pure stdlib (`wsgiref`, `json`, `threading`), listening on 127.0.0.1 only, with each behaviour citing the schema component it comes from. It covers:
+  - ingest, which is idempotent on `(source, external_id)` per system and returns `VDRFindingsIngestResponse`;
+  - the findings list with its `?id=` and `external_id` filters;
+  - `X-API-Key` with scope and `allowed_source`;
+  - gap-fill for an unbound key pushing a privileged source;
+  - an optional `X-Tenant-Schema`;
+  - 404 for an unknown system;
+  - `GET /api/auth/profile/` and `POST .../vdr/publish/`.
+
+  Its module docstring keeps the "UNDOCUMENTED, verify on the field box" list.
+- `tap_plugin/regscale/tests/test_end_to_end.py`: on the plugin's `ci` stack, an operator actor holding `cares.configure`, `cares.arm_emitters` and `cares.schedule_emitters` creates the configuration, arms it, and runs the emitter three times against the fake: first send, unchanged re-send, then a finding resolved in between.
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-regscale-fake-1 | Schema-Cited | Proposed | Every behaviour of the fake carries a comment naming its schema path or component. Undocumented choices are marked `UNDOCUMENTED:` and listed in the docstring. | |
+| req-regscale-fake-2 | Create | Proposed | The first run's ingest creates every sent finding: `created` equals the number of records. | |
+| req-regscale-fake-3 | Unchanged Re-send | Proposed | A second run with no grid change gives `accepted` equal to the records and `created` 0. | |
+| req-regscale-fake-4 | Close Remediated | Proposed | After a finding is resolved on the grid, the third run sends it `remediated`, and `created` is 0. | Closing in a real Trust Center is `-remediation-2`. |
+| req-regscale-fake-5 | Operator-Made | Proposed | The configuration in the end-to-end test is written by an operator actor, never by a seed or the bootloader. A run before arming sends nothing. | |
+
+### RegScale Core Adapter
+
+----
+
+RID: `req-regscale-core-adapter`
+
+Status: `Backlog`
+
+The same findings sent to RegScale Core's own API, behind the same plugin, as a second emitter. Ruled Trust Center first (2026-11-24). Taken up when a deployment reports to Core rather than to a Trust Center.
+
+### POA&M Ingest
+
+----
+
+RID: `req-regscale-poam`
+
+Status: `Backlog`
+
+Trust Center also issues `ingest.poam.write` keys. Plans of action and milestones are a separate document with their own TAP source, and they wait for that source.
+
+### Request Batching
+
+----
+
+RID: `req-regscale-batching`
+
+Status: `Backlog`
+
+Splitting the ingest into several requests. Trust Center documents no batch limit. A batch size is a limit, so it's proposed only with a measurement that shows one request failing or timing out, and only with George's approval (`no-arbitrary-limits-without-asking`).
+
+## Model catalog
+
+This plugin ships no TAP-managed types. It reads `compliance_core__compliance_finding`, `compliance_core__compliance_vulnerability` and `fedramp_20x_vdr__vdr_evaluation`, and core's emission job records each run.
+
+## Edge types
+
+None. It reads `CONCERNS_COMPLIANCE_VULNERABILITY` (compliance_core) and writes no edge (see `req-regscale-payload`, What is not linked).
