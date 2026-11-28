@@ -5,11 +5,34 @@
   "description": "What reaching and authenticating to one RegScale Trust Center needs, and nothing else (req-regscale-credential). Which system to send to, and what, is in the run configuration.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["api_key", "base_url"],
+  "required": [
+    "api_key",
+    "base_url"
+  ],
   "properties": {
-    "api_key": {"type": "string", "minLength": 1, "description": "Sent as X-API-Key. Scope ingest.vdr.write; an owner with CanManageContent when the configuration publishes."},
-    "base_url": {"type": "string", "format": "uri", "pattern": "^https://", "description": "The Trust Center API root, for example https://api.trust.regscale.com."},
-    "ca_bundle": {"type": "string", "minLength": 1, "description": "Optional PEM text. When set, it is the only trust store."},
-    "tenant_schema": {"type": "string", "minLength": 1, "description": "Optional. Sent as X-Tenant-Schema on every request, for a shared host whose authentication needs it."}
+    "api_key": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Sent as X-API-Key. Scope ingest.vdr.write; an owner with CanManageContent when the configuration publishes."
+    },
+    "base_url": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://",
+      "description": "The Trust Center API root, for example https://api.trust.regscale.com.",
+      "x-tap-secret": false
+    },
+    "ca_bundle": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional PEM text. When set, it is the only trust store.",
+      "x-tap-secret": false
+    },
+    "tenant_schema": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional. Sent as X-Tenant-Schema on every request, for a shared host whose authentication needs it.",
+      "x-tap-secret": false
+    }
   }
 }
