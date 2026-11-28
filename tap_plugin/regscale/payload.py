@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import datetime as _dt
+
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -107,7 +109,7 @@ _EVALUATED = (
     "MATCH (e:fedramp_20x_vdr__vdr_evaluation)-[:EVALUATES_COMPLIANCE_FINDING__fedramp_20x_vdr]->"
     "(f:compliance_core__compliance_finding) "
     'WHERE e.data.scheme = "{scheme}" '
-    "RETURN f.id AS entity_id, f.data.source AS source, f.data.source_key AS source_key, "
+    "RETURN f.entity_id AS entity_id, f.data.source AS source, f.data.source_key AS source_key, "
     "f.data.name AS name, f.data.summary AS summary, f.data.description AS description, "
     "f.data.status AS status, f.data.first_detected_at AS first_detected_at, "
     "e.data.likely_exploitable AS likely_exploitable, e.data.internet_reachable AS internet_reachable"
@@ -119,6 +121,15 @@ _VULNERABILITIES = (
     "RETURN f.data.source AS source, f.data.source_key AS source_key, v.data.vuln_id AS vuln_id, "
     "v.data.aliases AS aliases, v.data.cvss_score AS cvss_score"
 )
+
+
+def _wire_time(value: Any) -> str | None:
+    """A grid timestamp as the ISO 8601 string ingest's `date-time` takes; the grid returns a datetime."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, _dt.datetime):
+        return value.isoformat()
+    return str(value)
 
 
 class GridReadError(RuntimeError):
@@ -159,7 +170,7 @@ def read_grid(vdr_scheme: str) -> list[Finding]:
             summary=row.get("summary") or "",
             description=row.get("description") or "",
             status=row.get("status") or "open",
-            first_detected_at=row.get("first_detected_at") or None,
+            first_detected_at=_wire_time(row.get("first_detected_at")),
             likely_exploitable=row.get("likely_exploitable"),
             internet_reachable=row.get("internet_reachable"),
             vulnerabilities=tuple(vulns.get(key, ())),
