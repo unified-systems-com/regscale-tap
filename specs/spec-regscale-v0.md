@@ -215,7 +215,7 @@ Each run makes at most two requests: one ingest of every record, then, when `pub
 #### Implementation
 
 1. Confirm the account (`req-regscale-credential-2`).
-2. Build the records (`req-regscale-payload`). With none to send, the run concludes `not_sent` and makes no request.
+2. Build the records (`req-regscale-payload`). With no finding selected at all, the run concludes `not_sent` and makes no request. With findings selected but every one of them unsendable, the run makes no request and ends `failed`: the emitter raises `AllFindingsUnsendable`, whose text names the count and the scheme ("12 findings under scheme max have no first_detected_at; nothing was sent"). A run that could send nothing because the grid lacks data says so loudly, not as a quiet `not_sent`.
 3. `permit = ctx.record_send("ingest")`. If `permit.proceed` is false, which is a dry run, stop there. Otherwise `POST {base_url}/api/v1/fedramp/20x/systems/{system_id}/vdr/findings/ingest/` with body `{"findings": [...]}`.
 4. Map the response with `ctx.record_outcome(permit, outcome, response_status=..., accepted=..., rejected=..., counts=...)`:
 
@@ -244,6 +244,7 @@ There is one attempt per operation, with no retries in v0 (`req-tap-cares-v0-emi
 | req-regscale-delivery-5 | Refused On Auth | Proposed | A wrong key records `refused` with status 401, and no publish is attempted. | |
 | req-regscale-delivery-6 | Publish Only After A Complete Ingest | Proposed | With `publish_report` set, a complete ingest is followed by exactly one `publish` attempt. With it unset, or after a `partial`, `refused` or `unknown` ingest, or one with `accepted` below the records sent, or with `gap_fill_only` or `unsendable` above 0, there is none, and the failure text names the blocking counts. | Fails closed on known omissions. |
 | req-regscale-delivery-8 | I/O Bounded By The Deadline | Proposed | Against a fake that accepts the connection and never answers, the request ends by `deadline_at` and records `unknown`, and the worker is free. | Core can't cut an open socket. |
+| req-regscale-delivery-9 | All Unsendable Is Loud | Proposed | With three selected findings and none having `first_detected_at`, the fake receives no request, and the job ends `failed` with failure text naming 3 and the scheme. With no finding selected, the job concludes `not_sent` and isn't failed. | |
 | req-regscale-delivery-7 | No Retry | Proposed | A 503 on ingest records `unknown`, and the fake receives one ingest request in that run. | |
 
 ### Closing Remediated Findings
