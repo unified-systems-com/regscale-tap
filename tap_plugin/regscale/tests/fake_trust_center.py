@@ -373,7 +373,7 @@ class FakeTrustCenter:
             store = self._store[system_id]
             for index, record in enumerate(body["findings"]):
                 outcome, error = self._ingest_one(store, system_id, record, bound)
-                self.ingest_log.append({"system_id": system_id, "key": key.name or key.key, "index": index,
+                self.ingest_log.append({"system_id": system_id, "key": key.name or "unnamed-key", "index": index,
                                         "record": copy.deepcopy(record), "outcome": outcome, "error": error})
                 if outcome == "rejected":
                     # schema: VDRIngestRejectedRecordResponse {index, error}
