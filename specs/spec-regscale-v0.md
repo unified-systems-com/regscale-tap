@@ -289,7 +289,7 @@ A test double built only from the Trust Center schema, so the plugin's tests exe
 
 #### Implementation
 
-- `tap_plugin/regscale/tests/fake_trust_center.py`: pure stdlib (`wsgiref`, `json`, `threading`), listening on 127.0.0.1 only, with each behaviour citing the schema component it comes from. It covers:
+- `tap_plugin/regscale/fake_trust_center.py`: pure stdlib (`wsgiref`, `json`, `threading`), listening on 127.0.0.1 only, with each behaviour citing the schema component it comes from. It covers:
   - ingest, which is idempotent on `(source, external_id)` per system and returns `VDRFindingsIngestResponse`;
   - the findings list with its `?id=` and `external_id` filters;
   - `X-API-Key` with scope and `allowed_source`;
@@ -299,6 +299,7 @@ A test double built only from the Trust Center schema, so the plugin's tests exe
   - `GET /api/auth/profile/` and `POST .../vdr/publish/`.
 
   Its module docstring keeps the "UNDOCUMENTED, verify on the field box" list.
+- `tap_plugin/regscale/management/commands/regscale_mock_trust_center.py`: the fake as a mock-up a configuration can send to, for a rehearsal before the real site (`-fake-6`). It binds 127.0.0.1 only, wraps the socket in TLS from `--cert` and `--key`, reads one API key from `--api-key-file` (never from argv), and optionally rewrites `--state-file` after every request. It adds no dependency: the certificate comes from the operator (`docs/mock-trust-center.md` gives the `openssl` line).
 - `tap_plugin/regscale/tests/test_end_to_end.py`: on the plugin's `ci` stack, an operator actor holding `cares.configure`, `cares.arm_emitters` and `cares.schedule_emitters` creates the configuration, arms it, and runs the emitter three times against the fake: first send, unchanged re-send, then a finding resolved in between.
 
 #### Acceptance Criteria
@@ -309,6 +310,7 @@ A test double built only from the Trust Center schema, so the plugin's tests exe
 | req-regscale-fake-2 | Create | Proposed | The first run's ingest creates every sent finding: `created` equals the number of records. | |
 | req-regscale-fake-3 | Unchanged Re-send | Proposed | A second run with no grid change gives `accepted` equal to the records and `created` 0. | |
 | req-regscale-fake-4 | Close Remediated | Proposed | After a finding is resolved on the grid, the third run sends it `remediated`, and `created` is 0. | Closing in a real Trust Center is `-remediation-2`. |
+| req-regscale-fake-6 | Runnable as a Mock-up | Proposed | `manage.py regscale_mock_trust_center` serves the fake on 127.0.0.1 only, over TLS from the operator's certificate and key, with one API key read from a file and bound to `--source` (or `--unbound`), so an envelope's `base_url` can point a configuration at it for a rehearsal send. `docs/mock-trust-center.md` is the setup. | Ruled Q135a, 2026-11-28: rehearse against the fake before the real site. |
 | req-regscale-fake-5 | Operator-Made | Proposed | The configuration in the end-to-end test is written by an operator actor, never by a seed or the bootloader. A run before arming sends nothing. | |
 
 ### RegScale Core Adapter

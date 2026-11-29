@@ -12,7 +12,7 @@ import pytest
 
 from tap_plugin.regscale.delivery import AllFindingsUnsendable, DeliveryFailed, TrustCenterClient, deliver
 from tap_plugin.regscale.payload import Finding, build_records
-from tap_plugin.regscale.tests.fake_trust_center import ApiKey, FakeTrustCenter
+from tap_plugin.regscale.fake_trust_center import ApiKey, FakeTrustCenter
 
 KEY = "tc-key-123"
 SETTINGS = {"system_id": 7, "source": "tap", "vdr_scheme": "max", "publish_report": True, "unscored_severity": "critical"}
