@@ -71,3 +71,11 @@ def test_cve_ids_sorted_and_deduplicated():
 
 def test_title_falls_back():
     assert build_records([finding(name="", summary="")], **SETTINGS).records[0]["title"] == "qualys:QID-1"
+
+
+@pytest.mark.parametrize("scheme", ['max" OR 1=1 OR "', "MAX", "", "a" * 65, "max\n"])
+def test_read_grid_refuses_a_scheme_outside_the_pattern(scheme):  # req-regscale-payload-1
+    from tap_plugin.regscale.payload import read_grid
+
+    with pytest.raises(ValueError, match="is not"):
+        read_grid(scheme)

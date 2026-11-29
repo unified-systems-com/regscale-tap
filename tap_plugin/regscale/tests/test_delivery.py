@@ -211,3 +211,21 @@ def test_self_test_unreachable_is_error():
     sock.close()  # nothing listening
     result = run_self_test({"api_key": KEY, "base_url": f"http://127.0.0.1:{port}"})
     assert result.status == "error"
+
+
+_SOON = datetime.now(UTC) + timedelta(seconds=30)
+
+
+@pytest.mark.parametrize("base_url", ["http://trust.example.com", "ftp://trust.example.com", "trust.example.com"])
+def test_client_refuses_plaintext_off_loopback(base_url):  # -credential-4 (the key never crosses in clear)
+    with pytest.raises(ValueError, match="must be https") as raised:
+        TrustCenterClient({"api_key": KEY, "base_url": base_url}, _SOON)
+    assert KEY not in str(raised.value)
+
+
+def test_identity_names_port_and_path():  # -credential-2: two endpoints on one hostname are two accounts
+    hosts = {
+        TrustCenterClient({"api_key": KEY, "base_url": url}, _SOON).host
+        for url in ("https://tc.example.com", "https://tc.example.com:8443", "https://tc.example.com/b")
+    }
+    assert hosts == {"tc.example.com", "tc.example.com:8443", "tc.example.com/b"}

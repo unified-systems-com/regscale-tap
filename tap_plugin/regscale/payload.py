@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import re
 
 from dataclasses import dataclass, field
 from typing import Any
@@ -105,6 +106,8 @@ def build_records(findings: list[Finding], *, source: str, vdr_scheme: str, unsc
 
 # --- The grid read (Gryphon) -------------------------------------------------------------------
 
+_SCHEME = re.compile(r"[a-z0-9_.-]{1,64}")
+
 _EVALUATED = (
     "MATCH (e:fedramp_20x_vdr__vdr_evaluation)-[:EVALUATES_COMPLIANCE_FINDING__fedramp_20x_vdr]->"
     "(f:compliance_core__compliance_finding) "
@@ -151,9 +154,11 @@ def _rows(query: str) -> list[dict[str, Any]]:
 def read_grid(vdr_scheme: str) -> list[Finding]:
     """Every finding with an evaluation under `vdr_scheme`, open and resolved, with its vulnerabilities.
 
-    `vdr_scheme` is validated by the configuration schema to `[a-z0-9_.-]`, so it is safe inside the
-    query's string literal.
+    `vdr_scheme` is validated by the configuration schema to `[a-z0-9_.-]{1,64}`. It goes inside the query's
+    string literal, so the read checks the same pattern itself rather than trust that validation ran.
     """
+    if not _SCHEME.fullmatch(vdr_scheme):
+        raise ValueError(f"vdr_scheme {vdr_scheme!r} is not [a-z0-9_.-]{{1,64}}")
     vulns: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for row in _rows(_VULNERABILITIES):
         vulns.setdefault((row.get("source") or "", row.get("source_key") or ""), []).append(row)

@@ -18,6 +18,9 @@ import requests
 from tap_plugin.regscale.payload import Records
 
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
 class Context(Protocol):
     dry_run: bool
     deadline_at: datetime
@@ -48,6 +51,11 @@ class TrustCenterClient:
 
     def __init__(self, envelope: dict[str, Any], deadline_at: datetime) -> None:
         self._base = envelope["base_url"].rstrip("/")
+        parts = urlsplit(self._base)
+        # The envelope schema already requires https; the client holds the line itself, so an envelope that
+        # skipped validation cannot put the key on the wire in clear. Plain http only to loopback (the fake).
+        if parts.scheme != "https" and not (parts.scheme == "http" and parts.hostname in _LOOPBACK_HOSTS):
+            raise ValueError(f"Trust Center base_url must be https, got scheme {parts.scheme or '(none)'!r}")
         self._deadline_at = deadline_at
         self._session = requests.Session()
         self._session.trust_env = False
@@ -60,7 +68,9 @@ class TrustCenterClient:
             with handle:
                 handle.write(envelope["ca_bundle"])
             self._verify = handle.name
-        self.host = urlsplit(self._base).hostname or ""
+        # The destination as the account identity names it: host, any explicit port, and the base path, so
+        # two endpoints on one hostname are two identities (req-regscale-credential-2).
+        self.host = f"{(parts.hostname or '')}{f':{parts.port}' if parts.port else ''}{parts.path}"
         self.tenant = envelope.get("tenant_schema") or "-"
 
     def close(self) -> None:
