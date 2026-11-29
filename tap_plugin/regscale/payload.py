@@ -237,6 +237,8 @@ def read_grid(vdr_scheme: str, *, db_alias: str = "default") -> list[Finding]:
         exposure, finding = evaluated[exposure_id], of_finding.get(exposure_id)
         if finding is None:
             continue  # an exposure with no finding edge names nothing that can be sent
+        if not (exposure.get("finding_source") and exposure.get("finding_source_key")):
+            continue  # its external_id is a digest of its own key; without the finding's identity two would collide
         key = (finding.get("source") or "", finding.get("source_key") or "")
         if not all(key):
             continue  # a finding with no identity cannot be named on the wire

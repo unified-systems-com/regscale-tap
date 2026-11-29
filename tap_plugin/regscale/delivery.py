@@ -132,7 +132,7 @@ def profile_id(body: Any, api_key: str) -> int | str | None:
     value = body.get("id") if isinstance(body, dict) else None
     if type(value) is int:
         return value
-    if type(value) is str and _PROFILE_ID.fullmatch(value) and not (api_key and api_key in value):
+    if isinstance(value, str) and _PROFILE_ID.fullmatch(value) and not (api_key and api_key in value):
         return value
     return None
 

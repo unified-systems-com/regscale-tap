@@ -63,3 +63,26 @@ def test_grid_typed_values_serialize(monkeypatch):  # req-regscale-payload-1
     assert record["raw_payload"]["severity_basis"] == "cvss"
     assert record["pain_rating"] == 3 and record["likely_exploitable"] is True  # backed PAIN sent; unset LEV is the worst case
     assert record["raw_payload"]["exposure"] == key
+
+
+def test_an_exposure_without_its_finding_key_is_not_sent(monkeypatch):  # req-regscale-payload-2: no shared empty digest
+    import sys
+    import types
+
+    def exposure(xid, source_key):
+        return {"exposure_id": xid, "exposure_status": "open", "finding_source": "q" if source_key else "",
+                "finding_source_key": source_key, "component_ref": "", "owner_kind": "none", "owner_ref": "", "container_ref": ""}
+
+    answers = {
+        "EVALUATES_EXPOSURE": [exposure("x1", ""), exposure("x2", ""), exposure("x3", "k3")],
+        "EXPOSES_COMPLIANCE_FINDING": [
+            {"exposure_id": x, "entity_id": f"e{x}", "source": "q", "source_key": f"k{x}", "name": "", "summary": "",
+             "description": "", "status": "open", "first_detected_at": "2026-11-01T00:00:00Z"} for x in ("x1", "x2", "x3")
+        ],
+        "RUNS_IN_CONTAINER": [], "OWNED_BY_PROGRAM": [], "CONCERNS_COMPLIANCE_VULNERABILITY": [],
+    }
+    monkeypatch.setattr(payload, "_rows", lambda q: next(v for e, v in answers.items() if e in q))
+    fake = types.ModuleType("tap_plugin.fedramp_20x_vdr.evaluations")
+    fake.backed_factors = lambda ids, *, scheme, db_alias: {}
+    monkeypatch.setitem(sys.modules, "tap_plugin.fedramp_20x_vdr.evaluations", fake)
+    assert [f.exposure_key["finding_source_key"] for f in read_grid("max")] == ["k3"]
