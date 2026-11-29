@@ -25,9 +25,11 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    # Pinned to unified-systems-com/tap v0.5.0 (af6c940e52bc68b50add3b9ff63e600da8265e58), the release that is this plugin's
-    # manifest floor (requires_tap >= 0.5.0); plugin-ci's harness is the floor and runs `makemigrations --check`
-    # over the plugin's models. Renovate does not track this pin: move it on purpose.
-    uses: unified-systems-com/tap/.github/workflows/plugin-ci.yml@af6c940e52bc68b50add3b9ff63e600da8265e58
+    # Pinned to unified-systems-com/tap v0.6.0 (9006ac12107c406fbf12a650dd4e8eb6492e86c9), the reset release that is this plugin's
+    # manifest floor (requires_tap >= 0.6.0); plugin-ci's harness is the floor and runs `makemigrations --check`
+    # over the plugin's models. Renovate does not track this pin: move it on purpose. The release-sbom and
+    # nightly callers move with it to v0.6.0: at that commit release-sbom runs the compatibility-floor gate
+    # (python -m tap.compat_floor) on the built wheel, which an older caller would skip.
+    uses: unified-systems-com/tap/.github/workflows/plugin-ci.yml@9006ac12107c406fbf12a650dd4e8eb6492e86c9
     with:
       plugin_slug: regscale

@@ -11,6 +11,11 @@
   Trust Center ingest record per VDR finding to one Trust Center system, then asks Trust Center to
   publish its Vulnerability Detail Report.
 
+## Rehearsing a send
+
+`manage.py regscale_mock_trust_center` serves the plugin's schema-built fake Trust Center on loopback, so a
+configuration can send to it before it sends to the real site. Setup: [docs/mock-trust-center.md](docs/mock-trust-center.md).
+
 ## What lives elsewhere
 
 - The findings and their VDR evaluations: **compliance_core** and **fedramp_20x_vdr**.

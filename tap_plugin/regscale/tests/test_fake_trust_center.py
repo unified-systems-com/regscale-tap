@@ -6,7 +6,7 @@ import urllib.request
 
 import pytest
 
-from tap_plugin.regscale.tests.fake_trust_center import ApiKey, FakeTrustCenter
+from tap_plugin.regscale.fake_trust_center import ApiKey, FakeTrustCenter
 
 SYS = 42
 TENANT = "acme_federal"
