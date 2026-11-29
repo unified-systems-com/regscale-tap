@@ -1,0 +1,35 @@
+# Changelog
+
+## [0.2.0](https://github.com/unified-systems-com/regscale-tap/compare/v0.1.0...v0.2.0) (2026-11-29)
+
+
+### Features
+
+* **schema:** mark the envelope's non-secret fields for the log masker ([5523a9e](https://github.com/unified-systems-com/regscale-tap/commit/5523a9eea934b363619089138b7207f4d4a98f83))
+* serve the fake Trust Center as a mock-up a configuration can rehearse a send against ([b5283e5](https://github.com/unified-systems-com/regscale-tap/commit/b5283e5cb1149ee84dc9f32a292f6a119cfe3d1e))
+* the emitter self-test is one read-only profile call ([6e95a4b](https://github.com/unified-systems-com/regscale-tap/commit/6e95a4bd1928b019c4c85c074d721bc203a4e4a0))
+* the Trust Center VDR emitter ([dd53cf3](https://github.com/unified-systems-com/regscale-tap/commit/dd53cf343e892d19746188e4e8d78dde93a8077d))
+* the Trust Center VDR emitter, a rehearsal mock-up, and the tap 0.6.0 floor ([b00e8e8](https://github.com/unified-systems-com/regscale-tap/commit/b00e8e8bb6e354c13cac9feb469df50e9a87f4ed))
+
+
+### Bug Fixes
+
+* each Trust Center request is bounded by the deadline in wall-clock time; an incomplete ingest is recorded partial ([2accd9d](https://github.com/unified-systems-com/regscale-tap/commit/2accd9d8b8537c8138e3446a435ed655dbb0af2e))
+* **emitter:** a publish is delivered only on the documented 201; the mock stages its state file with mkstemp (PR# 6 - regscale-tap review 4) ([613a23a](https://github.com/unified-systems-com/regscale-tap/commit/613a23a577dbc248b0037065a7a51d24495cdf2c))
+* only an integer profile id is kept; the mock-up's state file is owner-only ([385b65e](https://github.com/unified-systems-com/regscale-tap/commit/385b65ec44b258aa4165f20d69f9a395f3691788))
+* pin compliance_core v0.9.0 and computing_core v0.12.0, their 0.6.0 reset tags ([fd69cfb](https://github.com/unified-systems-com/regscale-tap/commit/fd69cfb225d218699d14d66e76d201c21d714913))
+* pin fedramp_20x_vdr v0.2.0, its 0.6.0 reset tag, and re-declare the CI record's digest ([f5424a9](https://github.com/unified-systems-com/regscale-tap/commit/f5424a9745ba6da450ac77a09239b0f510eba291))
+* require tap 0.6.0, the migration-reset floor ([245920f](https://github.com/unified-systems-com/regscale-tap/commit/245920f6f8691ac8858fd057363d6f312546d985))
+* the client refuses plaintext off loopback, the identity names port and path, the read checks its scheme ([be0a23a](https://github.com/unified-systems-com/regscale-tap/commit/be0a23aeb0d3d582cf4719d0eac2d27f4bd3c828))
+* the grid read names the spine entity_id and sends ISO 8601 first-seen times ([3fc1aef](https://github.com/unified-systems-com/regscale-tap/commit/3fc1aef0ca12fa095d88864807bf2e47ccb8d14e))
+
+
+### Documentation
+
+* DEADLINE is approved at 10 minutes for v0, re-measured on the field box ([a06f54a](https://github.com/unified-systems-com/regscale-tap/commit/a06f54a3c20e13a35bd78b340879c1dfbe0d396d))
+* **spec:** Implemented where a test cites the criterion; nine criteria stay Proposed ([afb0770](https://github.com/unified-systems-com/regscale-tap/commit/afb07707306579146296bbbcd8c4609804efd778))
+
+
+### Miscellaneous Chores
+
+* release 0.2.0 ([95fbe5f](https://github.com/unified-systems-com/regscale-tap/commit/95fbe5fe1c390fbf9da5ed11cda3cb6b2c684efa))
