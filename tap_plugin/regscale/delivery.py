@@ -6,6 +6,10 @@ and a `TrustCenterClient`, so it runs against the fake without a database.
 
 from __future__ import annotations
 
+import re
+
+import json
+
 import os
 import tempfile
 from dataclasses import dataclass
@@ -113,12 +117,29 @@ class TrustCenterClient:
             return Response(status=None, body=None, timed_out=True)
 
 
-def profile_id(body: Any) -> int | None:
-    """The profile's integer `id`, or None. Only an integer is kept: the id is persisted in the account
-    identity and the self-test context, so a non-conforming answer (a string echoing the key) is refused."""
-    if isinstance(body, dict) and type(body.get("id")) is int:
-        return body["id"]
+#: A string profile id: identifier characters only, so it can't split the `host:tenant:id` account identity
+#: or carry control characters into it.
+_PROFILE_ID = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def profile_id(body: Any, api_key: str) -> int | str | None:
+    """The profile's `id` as an opaque value, or None.
+
+    A live Trust Center answers with a non-numeric string id (observed on the field box, 2026-11-29); the
+    document's fake used an integer. Either is kept: an integer, or a non-empty string. The id is persisted
+    in the account identity and the self-test context, so an answer that would carry the key is refused: a
+    string containing it, a boolean, or anything else."""
+    value = body.get("id") if isinstance(body, dict) else None
+    if type(value) is int:
+        return value
+    if isinstance(value, str) and _PROFILE_ID.fullmatch(value) and not (api_key and api_key in value):
+        return value
     return None
+
+
+def account_identity(host: str, tenant: str, owner: int | str) -> str:
+    """The `confirm_account` identity. The owner is written type-tagged (JSON), so integer 1 and string "1" differ."""
+    return f"{host}:{tenant}:{json.dumps(owner)}"
 
 
 def _redact(text: str, api_key: str) -> str:
@@ -141,10 +162,10 @@ def deliver(ctx: Context, client: TrustCenterClient, records: Records, settings:
     if not ctx.dry_run:
         # Confirm the account before the first send; a dry run contacts nothing (regscale-tap#4).
         profile = client.request("GET", "/api/auth/profile/")
-        owner = profile_id(profile.body)
+        owner = profile_id(profile.body, api_key)
         if profile.status != 200 or owner is None:
             raise DeliveryFailed(_redact(f"account check failed: status {profile.status} {_envelope_error(profile.body)}", api_key))
-        ctx.confirm_account(f"{client.host}:{client.tenant}:{owner}")
+        ctx.confirm_account(account_identity(client.host, client.tenant, owner))
 
     if not records.records:
         if records.unsendable:

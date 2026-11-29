@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from tap_plugin.regscale.delivery import AllFindingsUnsendable, DeliveryFailed, TrustCenterClient, deliver
-from tap_plugin.regscale.payload import Finding, build_records
+from tap_plugin.regscale.payload import Finding, build_records, exposure_external_id
 from tap_plugin.regscale.fake_trust_center import ApiKey, FakeTrustCenter
 
 KEY = "tc-key-123"
@@ -57,6 +57,8 @@ def finding(i: int, **kw) -> Finding:
                 description="", status="open", first_detected_at="2026-11-01T00:00:00Z",
                 likely_exploitable=None, internet_reachable=None, vulnerabilities=({"cvss_score": 7.5},))
     base.update(kw)
+    base.setdefault("exposure_key", {"finding_source": base["source"], "finding_source_key": base["source_key"],
+                                     "component_ref": "", "owner_kind": "none", "owner_ref": "", "container_ref": ""})
     return Finding(**base)
 
 
@@ -88,7 +90,7 @@ def test_create_then_unchanged_then_close(fake):  # req-regscale-fake-2..4, -rem
     assert second.outcomes()[0][1]["counts"]["created"] == 0 and second.outcomes()[0][1]["accepted"] == 2
     third = run(fake, [finding(1), finding(2, status="resolved")])
     assert third.outcomes()[0][1]["counts"]["created"] == 0
-    last = [e for e in fake.ingest_log if e["record"]["external_id"] == "qualys:QID-2"][-1]
+    last = [e for e in fake.ingest_log if e["record"]["external_id"] == exposure_external_id(finding(2).exposure_key)][-1]
     assert last["record"]["status"] == "remediated" and last["outcome"] != "rejected"
     assert len(fake.published) == 3  # each complete run published
 
@@ -295,8 +297,8 @@ def test_a_trickled_response_is_bounded_by_the_deadline():  # -delivery-8: wall 
         listener.close()
 
 
-@pytest.mark.parametrize("profile", [{"id": KEY}, {"id": "1"}, {"id": True}, {"id": None}, {}])
-def test_a_non_integer_profile_id_is_refused(profile):  # -credential-4: nothing from the answer reaches the identity
+@pytest.mark.parametrize("profile", [{"id": KEY}, {"id": f"prefix-{KEY}"}, {"id": ""}, {"id": "  "}, {"id": "a:b"}, {"id": "a b"}, {"id": "a\nb"}, {"id": True}, {"id": None}, {"id": 1.5}, {"id": {"x": 1}}, {}])
+def test_a_profile_id_that_could_carry_the_key_is_refused(profile):  # -credential-4: nothing from the answer reaches the identity
     class _Profile(_Answers):
         def request(self, method, path, *, json=None):
             from tap_plugin.regscale.delivery import Response
@@ -325,3 +327,27 @@ def test_an_undocumented_publish_answer_is_not_delivered(status):  # -delivery-6
     with pytest.raises(DeliveryFailed, match="undocumented answer"):
         deliver(ctx, _Publish({"accepted": 1, "created": 1, "rejected": []}), records, SETTINGS, KEY)
     assert [o[0] for o in ctx.outcomes()] == ["delivered", "unknown"]
+
+
+@pytest.mark.parametrize("value", [42, "u_8f3a2c", "0b7c1e9e-2f4a-4e1b-9a7d-3c2b1a0f9e8d"])
+def test_a_live_string_or_integer_profile_id_is_kept(value):  # -credential-2: the live service answers a string id
+    class _Profile(_Answers):
+        def request(self, method, path, *, json=None):
+            from tap_plugin.regscale.delivery import Response
+
+            if path == "/api/auth/profile/":
+                return Response(status=200, body={"id": value})
+            return super().request(method, path, json=json)
+
+    ctx = Ctx()
+    records = build_records([finding(1)], source="tap", vdr_scheme="max", unscored_severity="critical")
+    deliver(ctx, _Profile({"accepted": 1, "created": 1, "rejected": []}), records, {**SETTINGS, "publish_report": False}, KEY)
+    import json
+
+    assert ctx.account is not None and ctx.account.endswith(":" + json.dumps(value))
+
+
+def test_integer_and_string_ids_are_different_accounts():  # -credential-2: the ratchet must not conflate them
+    from tap_plugin.regscale.delivery import account_identity
+
+    assert account_identity("h", "-", 1) != account_identity("h", "-", "1")

@@ -7,7 +7,8 @@ description = "Emits a TAP instance's FedRAMP 20x VDR findings to a RegScale Tru
 
 depends_on = [
     { slug = "compliance_core", note = "vocabulary dependency: the emitter reads compliance_core__compliance_finding and compliance_core__compliance_vulnerability and follows CONCERNS_COMPLIANCE_VULNERABILITY (req-regscale-payload)." },
-    { slug = "fedramp_20x_vdr", note = "vocabulary dependency: the emitter selects findings by their fedramp_20x_vdr__vdr_evaluation under the configured scheme and sends its factors (req-regscale-payload)." },
+    { slug = "computing_core", note = "vocabulary dependency: the emitter reads the name of an exposure's owning computing_core__program to title its record (req-regscale-payload)." },
+    { slug = "fedramp_20x_vdr", note = "import dependency: payload imports fedramp_20x_vdr.evaluations.backed_factors for the factors it sends; vocabulary dependency: it reads fedramp_20x_vdr__vdr_exposure and __vdr_evaluation under the configured scheme and follows EVALUATES_EXPOSURE, EXPOSES_COMPLIANCE_FINDING, RUNS_IN_CONTAINER and OWNED_BY_PROGRAM (req-regscale-payload)." },
 ]
 
 # Pure Python. TLS goes through requests on the instance's own OpenSSL; no crypto of its own.
@@ -17,4 +18,4 @@ status = "compatible"
 [[boot.records]]
 name = "ci"
 description = "RESERVED NAME (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in — depends_on closure + self, offline, credential-free. The consumer flips self to editable."
-sha256 = "ae6010e0e054e0cc3d981260b2accecf7ded63b62c07bf57369042aa500384d4"
+sha256 = "5a5c658e58142d56759c1c76c3d64d7a29527385ef835c4194cdc50087af9fb7"

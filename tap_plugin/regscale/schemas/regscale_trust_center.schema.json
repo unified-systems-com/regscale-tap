@@ -13,7 +13,7 @@
     "api_key": {
       "type": "string",
       "minLength": 1,
-      "description": "Sent as X-API-Key. Scope ingest.vdr.write; an owner with CanManageContent when the configuration publishes."
+      "description": "Sent as X-API-Key. A tenant API key with scope fedramp.vdr.write (not an ingest key), owned by a dedicated minimal-role service user and bound to the configuration's source; its owner needs CanManageContent when the configuration publishes."
     },
     "base_url": {
       "type": "string",
