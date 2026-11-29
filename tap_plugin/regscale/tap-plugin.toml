@@ -1,5 +1,5 @@
 manifest_version = "0"
-plugin_version = "0.2.0" # x-release-please-version
+plugin_version = "0.3.0" # x-release-please-version
 requires_tap = ">=0.6.0"
 slug = "regscale"
 name = "TAP RegScale"
@@ -18,4 +18,4 @@ status = "compatible"
 [[boot.records]]
 name = "ci"
 description = "RESERVED NAME (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in — depends_on closure + self, offline, credential-free. The consumer flips self to editable."
-sha256 = "5a5c658e58142d56759c1c76c3d64d7a29527385ef835c4194cdc50087af9fb7"
+sha256 = "ea05efda74519bb71f93d5aea3ee4ebbafda89ca22987511ccec6c3764c6752f"
