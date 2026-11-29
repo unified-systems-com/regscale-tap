@@ -14,6 +14,7 @@ from typing import Any, Protocol
 from urllib.parse import urlsplit
 
 import requests
+from tap_cares.collectors.timeout import CeilingExceeded, run_with_ceiling
 
 from tap_plugin.regscale.payload import Records
 
@@ -86,20 +87,30 @@ class TrustCenterClient:
         return max(left, 0.001)  # derived from DEADLINE, never a chosen number (req-regscale-delivery-8)
 
     def request(self, method: str, path: str, *, json: Any = None) -> Response:
-        try:
+        """One request, bounded by the deadline in wall-clock time (req-regscale-delivery-8).
+
+        `requests`' timeout bounds inactivity, not the whole exchange, so a response trickled a byte at a
+        time could outlive it. Core's `run_with_ceiling` bounds the wait itself. An attempt abandoned there
+        may still land on the far end; that is safe here: an ingest re-send is an upsert by
+        `source`/`external_id`, delivery never retries (req-regscale-delivery-7), and the caller records
+        the attempt `unknown`.
+        """
+
+        def attempt() -> Response:
             response = self._session.request(
                 method, self._base + path, json=json, timeout=self._timeout(),
                 allow_redirects=False, verify=self._verify,
             )
-        except requests.Timeout:
-            return Response(status=None, body=None, timed_out=True)
-        except requests.ConnectionError:
-            return Response(status=None, body=None, timed_out=True)
+            try:
+                body = response.json()
+            except ValueError:
+                body = None
+            return Response(status=response.status_code, body=body)
+
         try:
-            body = response.json()
-        except ValueError:
-            body = None
-        return Response(status=response.status_code, body=body)
+            return run_with_ceiling(attempt, self._timeout(), name=f"regscale-trust-center {method} {path}")
+        except (CeilingExceeded, requests.Timeout, requests.ConnectionError):
+            return Response(status=None, body=None, timed_out=True)
 
 
 def _redact(text: str, api_key: str) -> str:
@@ -151,27 +162,32 @@ def deliver(ctx: Context, client: TrustCenterClient, records: Records, settings:
 
     body = response.body
     accepted = int(body.get("accepted") or 0)
-    rejected_items = [r for r in body.get("rejected") or [] if isinstance(r, dict)]
+    rejected_raw = body.get("rejected") or []
+    rejected_items = [r for r in rejected_raw if isinstance(r, dict)]
+    rejected = len(rejected_raw)  # a malformed entry is still a rejection, never silently dropped
     gap_fill = len(body.get("gap_fill_only") or [])
     counts = {"created": int(body.get("created") or 0), "gap_fill_only": gap_fill, "unsendable": records.unsendable}
-    outcome = "partial" if rejected_items else "delivered"
+
+    # What the ingest itself left undone: the attempt is `partial`, not `delivered`, when any is true.
+    ingest_gaps: list[str] = []
+    if rejected:
+        detail = "; ".join(f"index {r.get('index')}: {r.get('error')}" for r in rejected_items)
+        malformed = rejected - len(rejected_items)
+        ingest_gaps.append(f"{rejected} rejected ({detail}{'; ' if detail and malformed else ''}"
+                           f"{f'{malformed} unreadable' if malformed else ''})")
+    if accepted + rejected < sent:
+        ingest_gaps.append(f"{sent - accepted - rejected} unaccounted for")
+    if gap_fill:
+        ingest_gaps.append(f"{gap_fill} gap-fill-only")
+    if not ingest_gaps and accepted != sent:
+        ingest_gaps.append(f"accepted {accepted} of {sent}")
     ctx.record_outcome(
-        permit, outcome, response_status=response.status, accepted=accepted,
-        rejected=len(rejected_items), counts=counts,
+        permit, "partial" if ingest_gaps else "delivered", response_status=response.status, accepted=accepted,
+        rejected=rejected, counts=counts,
     )
 
-    blockers: list[str] = []
-    if rejected_items:
-        detail = "; ".join(f"index {r.get('index')}: {r.get('error')}" for r in rejected_items)
-        blockers.append(f"{len(rejected_items)} rejected ({detail})")
-    if accepted + len(rejected_items) < sent:
-        blockers.append(f"{sent - accepted - len(rejected_items)} unaccounted for")
-    if gap_fill:
-        blockers.append(f"{gap_fill} gap-fill-only")
-    if records.unsendable:
-        blockers.append(f"{records.unsendable} unsendable")
-    if not blockers and accepted != sent:
-        blockers.append(f"accepted {accepted} of {sent}")
+    # Findings never sent (no first-seen time) also hold the publish back; they are not the ingest's gap.
+    blockers = ingest_gaps + ([f"{records.unsendable} unsendable"] if records.unsendable else [])
 
     if blockers:
         reason = "ingest incomplete, report not published: " + ", ".join(blockers)

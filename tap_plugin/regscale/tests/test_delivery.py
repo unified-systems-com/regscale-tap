@@ -229,3 +229,67 @@ def test_identity_names_port_and_path():  # -credential-2: two endpoints on one 
         for url in ("https://tc.example.com", "https://tc.example.com:8443", "https://tc.example.com/b")
     }
     assert hosts == {"tc.example.com", "tc.example.com:8443", "tc.example.com/b"}
+
+
+class _Answers:
+    """A client stub: the profile, then one canned ingest answer."""
+
+    host, tenant = "tc.example.com", "-"
+
+    def __init__(self, ingest_body: dict) -> None:
+        self._ingest = ingest_body
+
+    def request(self, method: str, path: str, *, json: Any = None):
+        from tap_plugin.regscale.delivery import Response
+
+        if path == "/api/auth/profile/":
+            return Response(status=200, body={"id": 1})
+        return Response(status=202, body=self._ingest)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"accepted": 1, "created": 1, "rejected": []},  # one record unaccounted for
+        {"accepted": 1, "created": 1, "rejected": ["not an object"]},  # an unreadable rejection
+        {"accepted": 2, "created": 0, "rejected": [], "gap_fill_only": ["x"]},
+    ],
+)
+def test_incomplete_ingest_is_recorded_partial(body):  # -delivery-4
+    ctx = Ctx()
+    records = build_records([finding(1), finding(2)], source="tap", vdr_scheme="max", unscored_severity="critical")
+    with pytest.raises(DeliveryFailed, match="ingest incomplete"):
+        deliver(ctx, _Answers(body), records, SETTINGS, KEY)
+    assert ctx.outcomes()[0][0] == "partial"
+
+
+def test_a_trickled_response_is_bounded_by_the_deadline():  # -delivery-8: wall clock, not inactivity
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+    stop = threading.Event()
+
+    def trickle() -> None:
+        conn, _ = listener.accept()
+        conn.recv(65536)
+        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100000\r\n\r\n")
+        while not stop.is_set():  # a byte well inside every inactivity timeout, for as long as anyone waits
+            try:
+                conn.sendall(b" ")
+            except OSError:
+                return
+            stop.wait(0.1)
+        conn.close()
+
+    threading.Thread(target=trickle, daemon=True).start()
+    deadline = datetime.now(UTC) + timedelta(seconds=1)
+    client = TrustCenterClient({"api_key": KEY, "base_url": f"http://127.0.0.1:{port}"}, deadline)
+    start = datetime.now(UTC)
+    try:
+        response = client.request("GET", "/api/auth/profile/")
+        assert response.timed_out
+        assert datetime.now(UTC) - start < timedelta(seconds=3)
+    finally:
+        stop.set()
+        listener.close()
