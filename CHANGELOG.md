@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.3.0](https://github.com/unified-systems-com/regscale-tap/compare/v0.2.0...v0.3.0) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* one Trust Center record per VDR exposure, with backed factors and a method's PAIN
+
+### Features
+
+* one Trust Center record per VDR exposure, with backed factors and a method's PAIN ([2ae86f1](https://github.com/unified-systems-com/regscale-tap/commit/2ae86f1d754965bd49a5e4928c34ab46b5df87a8))
+
+
+### Bug Fixes
+
+* a string profile id is identifier characters only, and the account identity is type-tagged (PR# 11 - regscale-tap review 1) ([8f1d073](https://github.com/unified-systems-com/regscale-tap/commit/8f1d073f7cb561a1407302c7accd623e60d3c90b))
+* an exposure without its finding's key is not sent; narrow the profile id with isinstance (PR# 11 - regscale-tap review 2) ([e1a36d2](https://github.com/unified-systems-com/regscale-tap/commit/e1a36d2f189d2694c4eee3abcc68aeb7feb4ed2d))
+* define the profile-id pattern before the function that uses it (SonarCloud S2259) ([23231c2](https://github.com/unified-systems-com/regscale-tap/commit/23231c27ed5ab64cb0212ebd2dc771cc24478c9e))
+* keep the live string profile id; send unbacked factors as the worst case; the key is a fedramp.vdr.write tenant key ([fcf9983](https://github.com/unified-systems-com/regscale-tap/commit/fcf99831777b3212457ec4cbd7ac706a544f1fc3))
+* pin the CI record to fedramp_20x_vdr v0.3.0 and computing_core v0.13.0, the releases the per-exposure read needs ([7095064](https://github.com/unified-systems-com/regscale-tap/commit/70950640f61447c7a68d445166cb7c31cdca99db))
+
 ## [0.2.0](https://github.com/unified-systems-com/regscale-tap/compare/v0.1.0...v0.2.0) (2026-11-29)
 
 
