@@ -117,6 +117,11 @@ class TrustCenterClient:
             return Response(status=None, body=None, timed_out=True)
 
 
+#: A string profile id: identifier characters only, so it can't split the `host:tenant:id` account identity
+#: or carry control characters into it.
+_PROFILE_ID = re.compile(r"[A-Za-z0-9._-]+")
+
+
 def profile_id(body: Any, api_key: str) -> int | str | None:
     """The profile's `id` as an opaque value, or None.
 
@@ -130,11 +135,6 @@ def profile_id(body: Any, api_key: str) -> int | str | None:
     if type(value) is str and _PROFILE_ID.fullmatch(value) and not (api_key and api_key in value):
         return value
     return None
-
-
-#: A string profile id: identifier characters only, so it can't split the `host:tenant:id` account identity
-#: or carry control characters into it.
-_PROFILE_ID = re.compile(r"[A-Za-z0-9._-]+")
 
 
 def account_identity(host: str, tenant: str, owner: int | str) -> str:
