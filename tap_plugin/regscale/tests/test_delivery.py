@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from tap_plugin.regscale.delivery import AllFindingsUnsendable, DeliveryFailed, TrustCenterClient, deliver
-from tap_plugin.regscale.payload import Finding, build_records
+from tap_plugin.regscale.payload import Finding, build_records, exposure_external_id
 from tap_plugin.regscale.fake_trust_center import ApiKey, FakeTrustCenter
 
 KEY = "tc-key-123"
@@ -57,6 +57,8 @@ def finding(i: int, **kw) -> Finding:
                 description="", status="open", first_detected_at="2026-11-01T00:00:00Z",
                 likely_exploitable=None, internet_reachable=None, vulnerabilities=({"cvss_score": 7.5},))
     base.update(kw)
+    base.setdefault("exposure_key", {"finding_source": base["source"], "finding_source_key": base["source_key"],
+                                     "component_ref": "", "owner_kind": "none", "owner_ref": "", "container_ref": ""})
     return Finding(**base)
 
 
@@ -88,7 +90,7 @@ def test_create_then_unchanged_then_close(fake):  # req-regscale-fake-2..4, -rem
     assert second.outcomes()[0][1]["counts"]["created"] == 0 and second.outcomes()[0][1]["accepted"] == 2
     third = run(fake, [finding(1), finding(2, status="resolved")])
     assert third.outcomes()[0][1]["counts"]["created"] == 0
-    last = [e for e in fake.ingest_log if e["record"]["external_id"] == "qualys:QID-2"][-1]
+    last = [e for e in fake.ingest_log if e["record"]["external_id"] == exposure_external_id(finding(2).exposure_key)][-1]
     assert last["record"]["status"] == "remediated" and last["outcome"] != "rejected"
     assert len(fake.published) == 3  # each complete run published
 

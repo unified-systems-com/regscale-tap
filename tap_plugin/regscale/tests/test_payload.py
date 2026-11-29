@@ -1,8 +1,8 @@
-"""req-regscale-payload: the finding-to-record mapping, as a pure function."""
+"""req-regscale-payload: the exposure-to-record mapping, as a pure function."""
 
 import pytest
 
-from tap_plugin.regscale.payload import Finding, build_records, severity_for_score
+from tap_plugin.regscale.payload import Finding, build_records, exposure_external_id, severity_for_score
 
 SETTINGS = {"source": "tap", "vdr_scheme": "max", "unscored_severity": "critical"}
 
@@ -14,7 +14,16 @@ def finding(**kw):
         internet_reachable=None, vulnerabilities=(),
     )
     base.update(kw)
+    base.setdefault("exposure_key", key(base["source"], base["source_key"]))
     return Finding(**base)
+
+
+def key(source="qualys", source_key="QID-1", container_ref="", owner_kind="none", owner_ref=""):
+    return {"finding_source": source, "finding_source_key": source_key, "component_ref": "", "owner_kind": owner_kind,
+            "owner_ref": owner_ref, "container_ref": container_ref}
+
+
+ID1 = exposure_external_id(key())
 
 
 @pytest.mark.parametrize(
@@ -40,7 +49,7 @@ def test_unscored_from_configuration(chosen):  # req-regscale-payload-4
 def test_stable_external_id():  # req-regscale-payload-2
     a = build_records([finding()], **SETTINGS).records[0]
     b = build_records([finding(name="Renamed", status="resolved")], **SETTINGS).records[0]
-    assert a["external_id"] == b["external_id"] == "qualys:QID-1"
+    assert a["external_id"] == b["external_id"] == ID1
 
 
 def test_unset_kept_unset():  # req-regscale-payload-5
@@ -55,7 +64,7 @@ def test_set_factors_sent():
 
 def test_no_invented_first_seen():  # req-regscale-payload-6
     out = build_records([finding(), finding(source_key="QID-2", first_detected_at=None)], **SETTINGS)
-    assert [r["external_id"] for r in out.records] == ["qualys:QID-1"]
+    assert [r["external_id"] for r in out.records] == [ID1]
     assert out.unsendable == 1 and out.selected == 2
 
 
@@ -70,7 +79,33 @@ def test_cve_ids_sorted_and_deduplicated():
 
 
 def test_title_falls_back():
-    assert build_records([finding(name="", summary="")], **SETTINGS).records[0]["title"] == "qualys:QID-1"
+    assert build_records([finding(name="", summary="")], **SETTINGS).records[0]["title"] == ID1
+
+
+def test_one_record_per_exposure():  # req-regscale-payload-1: never collapsed to one per finding
+    a = finding(exposure_key=key(container_ref='{"key":{"name":"web-1"},"type":"c"}', owner_kind="container",
+                                 owner_ref='{"key":{"name":"web-1"},"type":"c"}'), place="web-1")
+    b = finding(exposure_key=key(container_ref='{"key":{"name":"web-2"},"type":"c"}', owner_kind="container",
+                                 owner_ref='{"key":{"name":"web-2"},"type":"c"}'), place="web-2")
+    recs = build_records([a, b], **SETTINGS).records
+    assert len(recs) == 2 and recs[0]["external_id"] != recs[1]["external_id"]
+    assert sorted(r["title"] for r in recs) == ["Open SSH [web-1]", "Open SSH [web-2]"]
+    assert recs[0]["raw_payload"]["exposure"]["finding_source_key"] == "QID-1"
+
+
+def test_external_id_fits_ingest_for_a_long_key():  # req-regscale-payload-2: ingest caps external_id at 255
+    rec = build_records([finding(source_key="Q" * 512)], **SETTINGS).records[0]
+    assert len(rec["external_id"]) <= 255 and rec["external_id"].startswith("vdr-exposure:")
+
+
+def test_closed_exposure_sent_remediated():  # req-regscale-remediation-1: the container stopped
+    rec = build_records([finding(exposure_status="closed")], **SETTINGS).records[0]
+    assert rec["status"] == "remediated"
+
+
+@pytest.mark.parametrize(("pain", "rating"), [("N5", 5), ("N3", 3), ("N2", 2), ("N0", 0)])
+def test_backed_pain_sent_as_rating(pain, rating):  # req-regscale-payload-5: a method's backed PAIN
+    assert build_records([finding(pain=pain)], **SETTINGS).records[0]["pain_rating"] == rating
 
 
 @pytest.mark.parametrize("scheme", ['max" OR 1=1 OR "', "MAX", "", "a" * 65, "max\n"])

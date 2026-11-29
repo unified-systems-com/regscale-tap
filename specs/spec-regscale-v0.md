@@ -163,7 +163,7 @@ RID: `req-regscale-payload`
 
 Status: `Implemented`
 
-The findings sent are every `compliance_core__compliance_finding` with a `fedramp_20x_vdr__vdr_evaluation` under the configured `vdr_scheme`, matched on the evaluation's `(finding_source, finding_source_key)`. That includes open and resolved findings: every open finding is reported each period, and a resolved one is what closes it in Trust Center (`req-regscale-remediation`). Each becomes one ingest record. The run reads the grid when it starts, and the record is a pure function of what it read.
+The records sent are one per `fedramp_20x_vdr__vdr_exposure` (a finding on one component in one container under one owner, `req-fedramp-20x-vdr-exposure`) that has a `fedramp_20x_vdr__vdr_evaluation` under the configured `vdr_scheme`. A finding running in three containers is three records, never collapsed. Open and closed exposures are both sent: every open one is reported each period, and a closed one, or one whose finding resolved, is what closes it in Trust Center (`req-regscale-remediation`). The factors sent are the evaluation's backed values from `fedramp_20x_vdr`'s `backed_factors`, never its raw fields (`req-fedramp-20x-vdr-effective-7`). The run reads the grid when it starts, and the record is a pure function of what it read.
 
 #### Implementation
 
@@ -172,20 +172,19 @@ The findings sent are every `compliance_core__compliance_finding` with a `fedram
 | ingest field | from |
 | --- | --- |
 | `source` | The configuration's `source`. |
-| `external_id` | The finding's `source` + `":"` + `source_key`, verbatim. It never changes for a finding, because Trust Center is idempotent on `(source, external_id)`. |
-| `title` | The finding's `name`, else its `summary`, else its `external_id`. |
+| `external_id` | `vdr-exposure:` + the SHA-256 hex of the exposure's natural key as canonical JSON (sorted keys, no spaces). It never changes for an exposure, because Trust Center is idempotent on `(source, external_id)`. A digest, because the key can exceed ingest's 255 characters (a `source_key` alone may be 512); the key itself travels in `raw_payload.exposure`. |
+| `title` | The finding's `name`, else its `summary`, else its `external_id`, followed by ` [<owner> in <container>]` from the names of the exposure's owning program and container when the exposure has them. |
 | `description` | The finding's `description`, when not empty. |
 | `severity` | From the highest `cvss_score` among the finding's `CONCERNS_COMPLIANCE_VULNERABILITY` vulnerabilities, in the CVSS v3.1 qualitative bands (FIRST.org: 9.0–10.0 `critical`, 7.0–8.9 `high`, 4.0–6.9 `medium`, 0.1–3.9 `low`, 0.0 `informational`). With no scored vulnerability, the configuration's `unscored_severity`, and `raw_payload.severity_basis` is `unscored`; otherwise it's `cvss`. |
 | `first_seen_at` | The finding's `first_detected_at`. A finding with none is not sent, and the run counts it as `unsendable` (see below). |
-| `status` | `open` for an open finding, `remediated` for a resolved one (`req-regscale-remediation`). |
-| `likely_exploitable` | The evaluation's `likely_exploitable` when set. Omitted when null. |
-| `internet_reachable` | The evaluation's `internet_reachable` when set. Omitted when null. |
+| `status` | `open` for an open exposure of an open finding; `remediated` when the exposure is `closed` or the finding resolved (`req-regscale-remediation`). |
+| `likely_exploitable` | The evaluation's backed `likely_exploitable`. Omitted when nothing backs it. |
+| `internet_reachable` | The evaluation's backed `internet_reachable`. Omitted when nothing backs it. |
+| `pain_rating` | The evaluation's backed `pain` as an integer (`N0`..`N5` → 0..5), set by a method such as `stackarmor_vdr`. Omitted when nothing backs it, and Trust Center then reads N5. |
 | `cve_ids` | The `vuln_id` and the `aliases` of the finding's vulnerabilities that begin `CVE-`, sorted and de-duplicated. Omitted when there are none. |
 | `detection_method` | `scan`. |
 | `detection_source` | The finding's `source`. |
-| `raw_payload` | `{"tap_finding_id", "vdr_scheme", "severity_basis"}`. |
-
-`pain_rating` is never sent, because `fedramp_20x_vdr` cannot set PAIN in v0, and Trust Center defaults it to N5.
+| `raw_payload` | `{"tap_finding_id", "vdr_scheme", "severity_basis", "exposure"}`, `exposure` holding the six key fields. |
 
 **Unsendable findings.** Ingest requires `first_seen_at`, and TAP never invents it (`req-compliance-core-finding-detection`). A finding with no `first_detected_at` is left out of the request. The run records how many were left out as the count `unsendable` (`req-regscale-delivery`).
 
@@ -195,11 +194,12 @@ The findings sent are every `compliance_core__compliance_finding` with a `fedram
 
 | ACID | Title | Status | Description | Notes |
 | --- | --- | :---: | --- | --- |
-| req-regscale-payload-1 | One Record Per Evaluated Finding | Implemented | Three findings, two evaluated under `max` and one under another scheme, give two records with `vdr_scheme` `max`. | |
-| req-regscale-payload-2 | Stable External Id | Implemented | A finding's `external_id` is `source:source_key`, and is the same across runs and across a change to its title or status. | |
+| req-regscale-payload-1 | One Record Per Evaluated Exposure | In Development | Exposures evaluated under `max` and one evaluated under another scheme give one record per `max` exposure; one finding in two containers gives two records with different `external_id`s. | Per finding until 2026-11-29; per exposure by George's ruling (fedramp-20x-vdr-tap#46). |
+| req-regscale-payload-2 | Stable External Id | Implemented | An exposure's `external_id` is the digest of its key, the same across runs and across a change to its title or status, and at most 255 characters for a 512-character `source_key`. | |
 | req-regscale-payload-3 | Severity Bands | Implemented | Scores 9.0, 8.9, 7.0, 6.9, 4.0, 3.9, 0.1 and 0.0 give `critical`, `high`, `high`, `medium`, `medium`, `low`, `low`, `informational`. With two vulnerabilities, the higher score decides. | |
 | req-regscale-payload-4 | Unscored Severity From The Configuration, Visibly | Implemented | With `unscored_severity` `critical`, a finding with no scored vulnerability is sent `critical`; with `medium`, it's sent `medium`. Either way, `raw_payload.severity_basis` is `unscored`. | |
-| req-regscale-payload-5 | Unset Kept Unset | Implemented | An evaluation with null `likely_exploitable` and `internet_reachable` gives a record without those keys. A record never carries `pain_rating`. | |
+| req-regscale-payload-5 | Unset Kept Unset, Backed Sent | Implemented | An exposure whose evaluation backs no factor gives a record without `likely_exploitable`, `internet_reachable` or `pain_rating`; a backed `pain` of `N3` is sent as `pain_rating` 3. | |
+| req-regscale-payload-7 | Backed Values Only | In Development | On a grid, a factor set on an evaluation without backing is not sent, and the same factor backed by a registered method is. | Reads `fedramp_20x_vdr.evaluations.backed_factors`. |
 | req-regscale-payload-6 | No Invented First Seen | Implemented | A finding with no `first_detected_at` is not in the request and is counted as `unsendable`. | |
 
 ### Delivery
@@ -256,7 +256,7 @@ RID: `req-regscale-remediation`
 
 Status: `In Development`
 
-Trust Center's schema documents no way for ingest to close a finding. Ingest is idempotent on `(source, external_id)`, and its records are free-form objects. The status endpoint says: "Scanners own detection via re-ingest; this PATCH is for the human-driven statuses — triage (evaluating / remediating), risk acceptance, false positive, or a manual remediated" (*documented*). So v0 closes by re-ingest: a resolved finding is sent with `status` `remediated`. `remediated_at` is sent only when TAP knows when the finding was resolved, which it doesn't in v0, because `compliance_finding` carries no resolution time. So it's omitted, and Trust Center stamps its own.
+Trust Center's schema documents no way for ingest to close a finding. Ingest is idempotent on `(source, external_id)`, and its records are free-form objects. The status endpoint says: "Scanners own detection via re-ingest; this PATCH is for the human-driven statuses — triage (evaluating / remediating), risk acceptance, false positive, or a manual remediated" (*documented*). So v0 closes by re-ingest: an exposure that closed (the container stopped running it) or whose finding resolved is sent with `status` `remediated`. `remediated_at` is sent only when TAP knows when the finding was resolved, which it doesn't in v0, because `compliance_finding` carries no resolution time. So it's omitted, and Trust Center stamps its own.
 
 If the field box shows that ingest doesn't honour `status`, closing moves to the status PATCH by a spec amendment, because the PATCH is a different, human-workflow endpoint with its own role needs. v0 doesn't build that fallback in advance.
 
@@ -274,7 +274,7 @@ The fake stores `status` and `remediated_at` from an ingest record but applies n
 
 | ACID | Title | Status | Description | Notes |
 | --- | --- | :---: | --- | --- |
-| req-regscale-remediation-1 | Resolved Sent Remediated | Implemented | A finding whose status moves from `open` to `resolved` between two runs is sent `remediated` in the second run, under the same `external_id`. | |
+| req-regscale-remediation-1 | Resolved Sent Remediated | Implemented | A finding whose status moves from `open` to `resolved` between two runs, or an exposure that closes, is sent `remediated` in the second run, under the same `external_id`. | |
 | req-regscale-remediation-2 | Observed On The Field Box | Proposed | `docs/field-box.md` records the date and the observed `status` after a remediated re-ingest. If ingest didn't close the finding, an issue proposes the PATCH amendment. | The one claim v0 can't prove in CI. |
 
 ### The Fake Trust Center
