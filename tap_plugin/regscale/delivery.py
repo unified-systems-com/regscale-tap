@@ -6,6 +6,10 @@ and a `TrustCenterClient`, so it runs against the fake without a database.
 
 from __future__ import annotations
 
+import re
+
+import json
+
 import os
 import tempfile
 from dataclasses import dataclass
@@ -123,9 +127,19 @@ def profile_id(body: Any, api_key: str) -> int | str | None:
     value = body.get("id") if isinstance(body, dict) else None
     if type(value) is int:
         return value
-    if type(value) is str and value.strip() and not (api_key and api_key in value):
+    if type(value) is str and _PROFILE_ID.fullmatch(value) and not (api_key and api_key in value):
         return value
     return None
+
+
+#: A string profile id: identifier characters only, so it can't split the `host:tenant:id` account identity
+#: or carry control characters into it.
+_PROFILE_ID = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def account_identity(host: str, tenant: str, owner: int | str) -> str:
+    """The `confirm_account` identity. The owner is written type-tagged (JSON), so integer 1 and string "1" differ."""
+    return f"{host}:{tenant}:{json.dumps(owner)}"
 
 
 def _redact(text: str, api_key: str) -> str:
@@ -151,7 +165,7 @@ def deliver(ctx: Context, client: TrustCenterClient, records: Records, settings:
         owner = profile_id(profile.body, api_key)
         if profile.status != 200 or owner is None:
             raise DeliveryFailed(_redact(f"account check failed: status {profile.status} {_envelope_error(profile.body)}", api_key))
-        ctx.confirm_account(f"{client.host}:{client.tenant}:{owner}")
+        ctx.confirm_account(account_identity(client.host, client.tenant, owner))
 
     if not records.records:
         if records.unsendable:

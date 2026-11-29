@@ -297,7 +297,7 @@ def test_a_trickled_response_is_bounded_by_the_deadline():  # -delivery-8: wall 
         listener.close()
 
 
-@pytest.mark.parametrize("profile", [{"id": KEY}, {"id": f"prefix-{KEY}"}, {"id": ""}, {"id": "  "}, {"id": True}, {"id": None}, {"id": 1.5}, {"id": {"x": 1}}, {}])
+@pytest.mark.parametrize("profile", [{"id": KEY}, {"id": f"prefix-{KEY}"}, {"id": ""}, {"id": "  "}, {"id": "a:b"}, {"id": "a b"}, {"id": "a\nb"}, {"id": True}, {"id": None}, {"id": 1.5}, {"id": {"x": 1}}, {}])
 def test_a_profile_id_that_could_carry_the_key_is_refused(profile):  # -credential-4: nothing from the answer reaches the identity
     class _Profile(_Answers):
         def request(self, method, path, *, json=None):
@@ -342,4 +342,12 @@ def test_a_live_string_or_integer_profile_id_is_kept(value):  # -credential-2: t
     ctx = Ctx()
     records = build_records([finding(1)], source="tap", vdr_scheme="max", unscored_severity="critical")
     deliver(ctx, _Profile({"accepted": 1, "created": 1, "rejected": []}), records, {**SETTINGS, "publish_report": False}, KEY)
-    assert ctx.account is not None and ctx.account.endswith(f":{value}")
+    import json
+
+    assert ctx.account is not None and ctx.account.endswith(":" + json.dumps(value))
+
+
+def test_integer_and_string_ids_are_different_accounts():  # -credential-2: the ratchet must not conflate them
+    from tap_plugin.regscale.delivery import account_identity
+
+    assert account_identity("h", "-", 1) != account_identity("h", "-", "1")
