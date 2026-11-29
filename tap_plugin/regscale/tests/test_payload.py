@@ -52,14 +52,17 @@ def test_stable_external_id():  # req-regscale-payload-2
     assert a["external_id"] == b["external_id"] == ID1
 
 
-def test_unset_kept_unset():  # req-regscale-payload-5
+def test_unset_factors_are_sent_as_the_worst_case():  # req-regscale-payload-5: Trust Center reads an omitted factor as false
     rec = build_records([finding()], **SETTINGS).records[0]
-    assert "likely_exploitable" not in rec and "internet_reachable" not in rec and "pain_rating" not in rec
+    assert rec["likely_exploitable"] is True and rec["internet_reachable"] is True
+    assert rec["raw_payload"]["factor_basis"] == {"likely_exploitable": "worst_case_unset", "internet_reachable": "worst_case_unset"}
+    assert "pain_rating" not in rec  # Trust Center defaults an omitted pain_rating to 5, already the worst case
 
 
 def test_set_factors_sent():
     rec = build_records([finding(likely_exploitable=False, internet_reachable=True)], **SETTINGS).records[0]
     assert rec["likely_exploitable"] is False and rec["internet_reachable"] is True
+    assert rec["raw_payload"]["factor_basis"] == {"likely_exploitable": "backed", "internet_reachable": "backed"}
 
 
 def test_no_invented_first_seen():  # req-regscale-payload-6

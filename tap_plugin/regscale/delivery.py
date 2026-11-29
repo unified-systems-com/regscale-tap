@@ -113,11 +113,18 @@ class TrustCenterClient:
             return Response(status=None, body=None, timed_out=True)
 
 
-def profile_id(body: Any) -> int | None:
-    """The profile's integer `id`, or None. Only an integer is kept: the id is persisted in the account
-    identity and the self-test context, so a non-conforming answer (a string echoing the key) is refused."""
-    if isinstance(body, dict) and type(body.get("id")) is int:
-        return body["id"]
+def profile_id(body: Any, api_key: str) -> int | str | None:
+    """The profile's `id` as an opaque value, or None.
+
+    A live Trust Center answers with a non-numeric string id (observed on the field box, 2026-11-29); the
+    document's fake used an integer. Either is kept: an integer, or a non-empty string. The id is persisted
+    in the account identity and the self-test context, so an answer that would carry the key is refused: a
+    string containing it, a boolean, or anything else."""
+    value = body.get("id") if isinstance(body, dict) else None
+    if type(value) is int:
+        return value
+    if type(value) is str and value.strip() and not (api_key and api_key in value):
+        return value
     return None
 
 
@@ -141,7 +148,7 @@ def deliver(ctx: Context, client: TrustCenterClient, records: Records, settings:
     if not ctx.dry_run:
         # Confirm the account before the first send; a dry run contacts nothing (regscale-tap#4).
         profile = client.request("GET", "/api/auth/profile/")
-        owner = profile_id(profile.body)
+        owner = profile_id(profile.body, api_key)
         if profile.status != 200 or owner is None:
             raise DeliveryFailed(_redact(f"account check failed: status {profile.status} {_envelope_error(profile.body)}", api_key))
         ctx.confirm_account(f"{client.host}:{client.tenant}:{owner}")

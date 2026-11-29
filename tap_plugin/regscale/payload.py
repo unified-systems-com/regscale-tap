@@ -110,10 +110,15 @@ def build_record(finding: Finding, *, source: str, vdr_scheme: str, unscored_sev
     }
     if finding.description:
         record["description"] = finding.description
-    if finding.likely_exploitable is not None:
-        record["likely_exploitable"] = finding.likely_exploitable
-    if finding.internet_reachable is not None:
-        record["internet_reachable"] = finding.internet_reachable
+    # Trust Center stores an omitted factor as false (observed on the field box, 2026-11-29), the opposite of TAP's
+    # worst-case reading of an unset one. So a factor nothing backs is sent as the worst case, true, and the record
+    # says so; a backed value is sent as it is (req-regscale-payload-5).
+    basis: dict[str, str] = {}
+    for factor in ("likely_exploitable", "internet_reachable"):
+        value = getattr(finding, factor)
+        record[factor] = True if value is None else value
+        basis[factor] = "worst_case_unset" if value is None else "backed"
+    record["raw_payload"]["factor_basis"] = basis
     if finding.pain in _PAIN_RATING:
         record["pain_rating"] = _PAIN_RATING[finding.pain]  # a method's backed PAIN; unset stays unset (Trust Center: N5)
     cves: set[str] = set()

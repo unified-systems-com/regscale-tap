@@ -297,8 +297,8 @@ def test_a_trickled_response_is_bounded_by_the_deadline():  # -delivery-8: wall 
         listener.close()
 
 
-@pytest.mark.parametrize("profile", [{"id": KEY}, {"id": "1"}, {"id": True}, {"id": None}, {}])
-def test_a_non_integer_profile_id_is_refused(profile):  # -credential-4: nothing from the answer reaches the identity
+@pytest.mark.parametrize("profile", [{"id": KEY}, {"id": f"prefix-{KEY}"}, {"id": ""}, {"id": "  "}, {"id": True}, {"id": None}, {"id": 1.5}, {"id": {"x": 1}}, {}])
+def test_a_profile_id_that_could_carry_the_key_is_refused(profile):  # -credential-4: nothing from the answer reaches the identity
     class _Profile(_Answers):
         def request(self, method, path, *, json=None):
             from tap_plugin.regscale.delivery import Response
@@ -327,3 +327,19 @@ def test_an_undocumented_publish_answer_is_not_delivered(status):  # -delivery-6
     with pytest.raises(DeliveryFailed, match="undocumented answer"):
         deliver(ctx, _Publish({"accepted": 1, "created": 1, "rejected": []}), records, SETTINGS, KEY)
     assert [o[0] for o in ctx.outcomes()] == ["delivered", "unknown"]
+
+
+@pytest.mark.parametrize("value", [42, "u_8f3a2c", "0b7c1e9e-2f4a-4e1b-9a7d-3c2b1a0f9e8d"])
+def test_a_live_string_or_integer_profile_id_is_kept(value):  # -credential-2: the live service answers a string id
+    class _Profile(_Answers):
+        def request(self, method, path, *, json=None):
+            from tap_plugin.regscale.delivery import Response
+
+            if path == "/api/auth/profile/":
+                return Response(status=200, body={"id": value})
+            return super().request(method, path, json=json)
+
+    ctx = Ctx()
+    records = build_records([finding(1)], source="tap", vdr_scheme="max", unscored_severity="critical")
+    deliver(ctx, _Profile({"accepted": 1, "created": 1, "rejected": []}), records, {**SETTINGS, "publish_report": False}, KEY)
+    assert ctx.account is not None and ctx.account.endswith(f":{value}")

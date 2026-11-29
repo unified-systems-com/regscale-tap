@@ -24,7 +24,7 @@ What it deliberately does not do:
 - **Talk to RegScale Core.** v0 is Trust Center only. A Core adapter is Backlog.
 - **Bring a transport into core.** The plugin brings its own HTTP client (`req-tap-cares-v0-emitter-16`).
 
-**Three states, never two.** An unset VDR factor is sent as unset, never as a guessed value. Trust Center reads an unset internet-reachable factor as reachable and an unset PAIN as N5, which is the same worst case TAP's VDR rules use. A finding that has no CVSS score is sent at the severity its configuration names for unscored findings, and its record says the severity was unscored (`req-regscale-payload`). The fake implements only what the Trust Center schema documents. Everything else is listed as unverified until the field box confirms it.
+**Three states, never two.** An unset VDR factor reaches Trust Center as TAP's worst case, never as a guessed better value. Trust Center stores an omitted `likely_exploitable` or `internet_reachable` as `false` (observed on the field box, 2026-11-29), the opposite of TAP's reading, so a factor nothing backs is sent as `true` and its record says it was unset (`raw_payload.factor_basis`). An omitted `pain_rating` is stored as 5, already the worst case, so an unset PAIN is omitted. A finding that has no CVSS score is sent at the severity its configuration names for unscored findings, and its record says the severity was unscored (`req-regscale-payload`). The fake implements only what the Trust Center schema documents. Everything else is listed as unverified until the field box confirms it.
 
 **Provenance markers.** *Documented* claims come from Trust Center's OpenAPI 3.0.3 schema, read 2026-11-24 to 2026-11-28 from `https://api.trust.regscale.com/api/v1/schema/`. *Designed* claims are this spec's choices. Nothing here has been *observed* against a live Trust Center yet; the field-box check is `req-regscale-remediation-2`.
 
@@ -97,9 +97,9 @@ Status: `Implemented`
 
 One envelope kind, `regscale_trust_center`. Following `req-tap-cares-runconfig-credential-6`, it holds only what reaching and authenticating to the Trust Center needs. What to send, and to which system, is in the configuration.
 
-Trust Center's `apiKeyAuth` scheme states that "A key acts with its owner's role on every endpoint", and that a purpose scope is an extra grant ingest endpoints require (*documented*). So the key needs scope `ingest.vdr.write` for ingest, and an owner with the CanManageContent role when the configuration publishes. A key bound with `allowed_source` "rejects a record whose 'source' is not this value" (*documented*). That's why the configuration sends one source value.
+Trust Center's `apiKeyAuth` scheme states that "A key acts with its owner's role on every endpoint", and that a purpose scope is an extra grant ingest endpoints require (*documented*). So the key is a tenant API key (Admin Dashboard → API Keys, or `POST /api/v1/auth/api-keys/`) with purpose scope `fedramp.vdr.write` for the findings ingest (observed on the field box, 2026-11-29: health, list, ingest and profile all answer), and an owner with the CanManageContent role when the configuration publishes. `ingest.vdr.write` is the scope of the other key family, write-only ingest keys, which this path refuses: they are accepted only by the `/v1/vulnerabilities/bulk` ingest service, which the schema names but does not document; building against it is a separate requirement. A tenant key acts with its owner's role elsewhere (`restrict_to_scope` exists only on ingest keys), so mint it under a dedicated service user with the smallest role the tenant allows. A key bound with `allowed_source` "rejects a record whose 'source' is not this value" (*documented*). That's why the configuration sends one source value.
 
-At run start, before the first send and only when the run isn't a dry run (`ctx.dry_run` false; a dry run contacts nothing, regscale-tap#4), the emitter calls `GET /api/auth/profile/` and passes `ctx.confirm_account("<base_url host>:<tenant_schema or '-'>:<profile.id>")`. The tenant is part of the identity, because on a shared host a profile id is only unique within its tenant. A run whose key now belongs to another user than the series' previous run ends misconfigured without sending (`req-tap-cares-runconfig-credential-5`, `-6`).
+At run start, before the first send and only when the run isn't a dry run (`ctx.dry_run` false; a dry run contacts nothing, regscale-tap#4), the emitter calls `GET /api/auth/profile/` and passes `ctx.confirm_account("<base_url host>:<tenant_schema or '-'>:<profile.id>")`. The profile id is opaque: a live Trust Center answers a non-numeric string (observed 2026-11-29), so an integer or a non-empty string is kept, and any answer that contains the key, or isn't one of those, is refused. The tenant is part of the identity, because on a shared host a profile id is only unique within its tenant. A run whose key now belongs to another user than the series' previous run ends misconfigured without sending (`req-tap-cares-runconfig-credential-5`, `-6`).
 
 #### Implementation
 
@@ -107,7 +107,7 @@ At run start, before the first send and only when the run isn't a dry run (`ctx.
 
 | field | meaning |
 | --- | --- |
-| `api_key` | Required, non-empty. Sent as `X-API-Key`. Scope `ingest.vdr.write`. |
+| `api_key` | Required, non-empty. Sent as `X-API-Key`. A tenant API key with scope `fedramp.vdr.write`, owned by a dedicated minimal-role service user, bound with `allowed_source` to the configuration's `source`. |
 | `base_url` | Required, `format: uri`, `https` scheme. The Trust Center API root, for example `https://api.trust.regscale.com`. |
 | `ca_bundle` | Optional PEM text. When set, it is the only trust store. |
 | `tenant_schema` | Optional. Sent as `X-Tenant-Schema` on every request, for a shared host where authentication needs it. Absent means the header is not sent. |
@@ -178,13 +178,13 @@ The records sent are one per `fedramp_20x_vdr__vdr_exposure` (a finding on one c
 | `severity` | From the highest `cvss_score` among the finding's `CONCERNS_COMPLIANCE_VULNERABILITY` vulnerabilities, in the CVSS v3.1 qualitative bands (FIRST.org: 9.0–10.0 `critical`, 7.0–8.9 `high`, 4.0–6.9 `medium`, 0.1–3.9 `low`, 0.0 `informational`). With no scored vulnerability, the configuration's `unscored_severity`, and `raw_payload.severity_basis` is `unscored`; otherwise it's `cvss`. |
 | `first_seen_at` | The finding's `first_detected_at`. A finding with none is not sent, and the run counts it as `unsendable` (see below). |
 | `status` | `open` for an open exposure of an open finding; `remediated` when the exposure is `closed` or the finding resolved (`req-regscale-remediation`). |
-| `likely_exploitable` | The evaluation's backed `likely_exploitable`. Omitted when nothing backs it. |
-| `internet_reachable` | The evaluation's backed `internet_reachable`. Omitted when nothing backs it. |
+| `likely_exploitable` | The evaluation's backed `likely_exploitable`; `true`, the worst case, when nothing backs it, because Trust Center stores an omitted value as `false`. |
+| `internet_reachable` | The evaluation's backed `internet_reachable`; `true` when nothing backs it, for the same reason. |
 | `pain_rating` | The evaluation's backed `pain` as an integer (`N0`..`N5` → 0..5), set by a method such as `stackarmor_vdr`. Omitted when nothing backs it, and Trust Center then reads N5. |
 | `cve_ids` | The `vuln_id` and the `aliases` of the finding's vulnerabilities that begin `CVE-`, sorted and de-duplicated. Omitted when there are none. |
 | `detection_method` | `scan`. |
 | `detection_source` | The finding's `source`. |
-| `raw_payload` | `{"tap_finding_id", "vdr_scheme", "severity_basis", "exposure"}`, `exposure` holding the six key fields. |
+| `raw_payload` | `{"tap_finding_id", "vdr_scheme", "severity_basis", "exposure", "factor_basis"}`: `exposure` holds the six key fields, and `factor_basis` says per factor whether the value was `backed` or `worst_case_unset`. |
 
 **Unsendable findings.** Ingest requires `first_seen_at`, and TAP never invents it (`req-compliance-core-finding-detection`). A finding with no `first_detected_at` is left out of the request. The run records how many were left out as the count `unsendable` (`req-regscale-delivery`).
 
@@ -198,7 +198,7 @@ The records sent are one per `fedramp_20x_vdr__vdr_exposure` (a finding on one c
 | req-regscale-payload-2 | Stable External Id | Implemented | An exposure's `external_id` is the digest of its key, the same across runs and across a change to its title or status, and at most 255 characters for a 512-character `source_key`. | |
 | req-regscale-payload-3 | Severity Bands | Implemented | Scores 9.0, 8.9, 7.0, 6.9, 4.0, 3.9, 0.1 and 0.0 give `critical`, `high`, `high`, `medium`, `medium`, `low`, `low`, `informational`. With two vulnerabilities, the higher score decides. | |
 | req-regscale-payload-4 | Unscored Severity From The Configuration, Visibly | Implemented | With `unscored_severity` `critical`, a finding with no scored vulnerability is sent `critical`; with `medium`, it's sent `medium`. Either way, `raw_payload.severity_basis` is `unscored`. | |
-| req-regscale-payload-5 | Unset Kept Unset, Backed Sent | Implemented | An exposure whose evaluation backs no factor gives a record without `likely_exploitable`, `internet_reachable` or `pain_rating`; a backed `pain` of `N3` is sent as `pain_rating` 3. | |
+| req-regscale-payload-5 | Unset Sent As The Worst Case, Backed Sent As It Is | Implemented | An exposure whose evaluation backs no factor gives a record with `likely_exploitable` and `internet_reachable` `true` and `factor_basis` saying `worst_case_unset`, and no `pain_rating`; a backed `false` is sent `false` with basis `backed`; a backed `pain` of `N3` is sent as `pain_rating` 3. | Trust Center stores an omitted factor as `false` (field box, 2026-11-29). |
 | req-regscale-payload-7 | Backed Values Only | In Development | On a grid, a factor set on an evaluation without backing is not sent, and the same factor backed by a registered method is. | Reads `fedramp_20x_vdr.evaluations.backed_factors`. |
 | req-regscale-payload-6 | No Invented First Seen | Implemented | A finding with no `first_detected_at` is not in the request and is counted as `unsendable`. | |
 

@@ -88,7 +88,7 @@ from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 __all__ = ["ApiKey", "FakeTrustCenter", "serve", "INGEST_SCOPE"]
 
 # schema: components.schemas.IngestKeyListCreateRequest.properties.scope.enum
-INGEST_SCOPE = "ingest.vdr.write"
+INGEST_SCOPE = "fedramp.vdr.write"  # OBSERVED (2026-11-29): the tenant API key purpose scope the findings ingest accepts
 
 # schema: components.schemas.APIKey.properties.allowed_source.description
 # "the key may ingest any source EXCEPT a privileged one ('regscale')"
@@ -198,7 +198,7 @@ class ApiKey:
     tenant_schema: str | None = None
     name: str = ""
     # schema: apiKeyAuth.description — "A key acts with its owner's role on every endpoint".
-    owner_id: int = 1
+    owner_id: int | str = "u_1"  # OBSERVED (2026-11-29): a live profile id is an opaque string
     # schema: vdr/publish description — "CanManageContent permission"; whether the owner holds it.
     can_manage_content: bool = True
 
@@ -476,6 +476,9 @@ class FakeTrustCenter:
         f.update({
             "id": fid,
             "pain_rating": 5,  # schema: pain_rating — "defaults to 5 until estimated"
+            # OBSERVED on the field box (2026-11-29): an omitted factor is stored false, not null. The plugin sends
+            # an unbacked factor as true for this reason; the fake behaves as the service does so tests see it.
+            "internet_reachable": False, "likely_exploitable": False,
             # UNDOCUMENTED placeholders for server-derived fields:
             "status": "open", "evaluated_at": None, "remediated_at": None,
             "evaluation_sla_state": "on_track", "remediation_sla_state": "on_track",
