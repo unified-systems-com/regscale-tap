@@ -80,3 +80,16 @@ def test_the_mock_binds_loopback_only(tmp_path):  # req-regscale-fake-6
 def test_a_wrong_key_is_refused(mock):  # req-regscale-fake-6
     envelope, _ = mock
     assert _client({**envelope, "api_key": "not-the-key"}).request("GET", "/api/auth/profile/").status == 401
+
+
+def test_the_state_file_is_owner_only(mock):  # req-regscale-fake-6: it holds every finding received
+    import os
+    import stat
+
+    envelope, state = mock
+    old = os.umask(0o022)
+    try:
+        _client(envelope).request("GET", "/api/auth/profile/")
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(state.stat().st_mode) == 0o600

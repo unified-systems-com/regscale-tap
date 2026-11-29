@@ -18,7 +18,7 @@ from tap_cares.collectors.readiness import (
     check_pass,
 )
 
-from tap_plugin.regscale.delivery import TrustCenterClient, _envelope_error, _redact
+from tap_plugin.regscale.delivery import TrustCenterClient, _envelope_error, _redact, profile_id
 
 
 def run_self_test(envelope: dict[str, Any]) -> CollectorSelfTestResult:
@@ -41,7 +41,7 @@ def run_self_test(envelope: dict[str, Any]) -> CollectorSelfTestResult:
             _redact(f"Trust Center refused the key: status {response.status} {_envelope_error(response.body)}", api_key),
             readiness_status=CollectorReadinessStatus.MISCONFIGURED,
         )
-    elif response.status != 200 or not isinstance(response.body, dict) or "id" not in response.body:
+    elif response.status != 200 or profile_id(response.body) is None:
         check = check_fail(
             "TRUST_CENTER_PROFILE",
             _redact(f"The profile read returned status {response.status} {_envelope_error(response.body)}", api_key),
@@ -51,6 +51,6 @@ def run_self_test(envelope: dict[str, Any]) -> CollectorSelfTestResult:
         check = check_pass(
             "TRUST_CENTER_CREDENTIAL",
             "The key authenticates to the Trust Center.",
-            context={"host": client.host, "tenant": client.tenant, "profile_id": response.body["id"]},
+            context={"host": client.host, "tenant": client.tenant, "profile_id": profile_id(response.body)},
         )
     return CollectorSelfTestResult.from_checks([check])

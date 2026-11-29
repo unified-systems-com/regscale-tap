@@ -113,6 +113,14 @@ class TrustCenterClient:
             return Response(status=None, body=None, timed_out=True)
 
 
+def profile_id(body: Any) -> int | None:
+    """The profile's integer `id`, or None. Only an integer is kept: the id is persisted in the account
+    identity and the self-test context, so a non-conforming answer (a string echoing the key) is refused."""
+    if isinstance(body, dict) and type(body.get("id")) is int:
+        return body["id"]
+    return None
+
+
 def _redact(text: str, api_key: str) -> str:
     return text.replace(api_key, "[redacted]") if api_key else text
 
@@ -133,9 +141,10 @@ def deliver(ctx: Context, client: TrustCenterClient, records: Records, settings:
     if not ctx.dry_run:
         # Confirm the account before the first send; a dry run contacts nothing (regscale-tap#4).
         profile = client.request("GET", "/api/auth/profile/")
-        if profile.status != 200 or not isinstance(profile.body, dict) or "id" not in profile.body:
+        owner = profile_id(profile.body)
+        if profile.status != 200 or owner is None:
             raise DeliveryFailed(_redact(f"account check failed: status {profile.status} {_envelope_error(profile.body)}", api_key))
-        ctx.confirm_account(f"{client.host}:{client.tenant}:{profile.body['id']}")
+        ctx.confirm_account(f"{client.host}:{client.tenant}:{owner}")
 
     if not records.records:
         if records.unsendable:

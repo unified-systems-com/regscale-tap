@@ -14,6 +14,7 @@ Setup, and pointing a configuration at it: docs/mock-trust-center.md.
 from __future__ import annotations
 
 import json
+import os
 import ssl
 import threading
 from pathlib import Path
@@ -44,6 +45,16 @@ def state_of(app: FakeTrustCenter) -> dict[str, Any]:
     }
 
 
+def _write_private(path: Path, text: str) -> None:
+    """Replace `path` atomically with a file only its owner can read: it holds every finding received."""
+    tmp = path.with_name(f".{path.name}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.chmod(tmp, 0o600)  # O_CREAT's mode does not apply to a file left over from an earlier run
+    os.replace(tmp, path)
+
+
 def build_server(app: FakeTrustCenter, *, port: int, cert: Path, key: Path, state_file: Path | None):
     """A TLS server on loopback for `app`; when `state_file` is set it is rewritten after every request."""
     lock = threading.Lock()
@@ -54,7 +65,7 @@ def build_server(app: FakeTrustCenter, *, port: int, cert: Path, key: Path, stat
         finally:
             if state_file is not None:
                 with lock:
-                    state_file.write_text(json.dumps(state_of(app), indent=1, default=str), encoding="utf-8")
+                    _write_private(state_file, json.dumps(state_of(app), indent=1, default=str))
 
     httpd = make_server(LOOPBACK, port, wsgi, server_class=_ThreadingServer, handler_class=_QuietHandler)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

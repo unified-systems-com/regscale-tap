@@ -293,3 +293,18 @@ def test_a_trickled_response_is_bounded_by_the_deadline():  # -delivery-8: wall 
     finally:
         stop.set()
         listener.close()
+
+
+@pytest.mark.parametrize("profile", [{"id": KEY}, {"id": "1"}, {"id": True}, {"id": None}, {}])
+def test_a_non_integer_profile_id_is_refused(profile):  # -credential-4: nothing from the answer reaches the identity
+    class _Profile(_Answers):
+        def request(self, method, path, *, json=None):
+            from tap_plugin.regscale.delivery import Response
+
+            return Response(status=200, body=profile)
+
+    ctx = Ctx()
+    records = build_records([finding(1)], source="tap", vdr_scheme="max", unscored_severity="critical")
+    with pytest.raises(DeliveryFailed, match="account check failed") as raised:
+        deliver(ctx, _Profile({}), records, SETTINGS, KEY)
+    assert ctx.account is None and KEY not in str(raised.value)
