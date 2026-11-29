@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import ssl
+import tempfile
 import threading
 from pathlib import Path
 from typing import Any
@@ -46,13 +47,19 @@ def state_of(app: FakeTrustCenter) -> dict[str, Any]:
 
 
 def _write_private(path: Path, text: str) -> None:
-    """Replace `path` atomically with a file only its owner can read: it holds every finding received."""
-    tmp = path.with_name(f".{path.name}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(text)
-    os.chmod(tmp, 0o600)  # O_CREAT's mode does not apply to a file left over from an earlier run
-    os.replace(tmp, path)
+    """Replace `path` atomically with a file only its owner can read: it holds every finding received.
+
+    The staging file is new and unpredictable (mkstemp: O_EXCL, mode 0600), so nothing planted beside the state
+    file, a symlink included, is ever opened or truncated.
+    """
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def build_server(app: FakeTrustCenter, *, port: int, cert: Path, key: Path, state_file: Path | None):

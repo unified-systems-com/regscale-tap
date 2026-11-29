@@ -214,6 +214,9 @@ def deliver(ctx: Context, client: TrustCenterClient, records: Records, settings:
     if response.status >= 300:
         ctx.record_outcome(permit, "refused", response_status=response.status)
         raise DeliveryFailed(_redact(f"publish refused: status {response.status} {_envelope_error(response.body)}", api_key))
+    if response.status != 201:  # the document defines only 201 VDRReportPublishResponse; any other 2xx proves nothing
+        ctx.record_outcome(permit, "unknown", response_status=response.status)
+        raise DeliveryFailed(f"publish: undocumented answer (status {response.status})")
     artifact = response.body.get("artifact") if isinstance(response.body, dict) else None
     reference = str(artifact.get("id")) if isinstance(artifact, dict) and artifact.get("id") is not None else None
     ctx.record_outcome(permit, "delivered", response_status=response.status, remote_reference=reference)

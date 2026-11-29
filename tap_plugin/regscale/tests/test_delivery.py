@@ -308,3 +308,20 @@ def test_a_non_integer_profile_id_is_refused(profile):  # -credential-4: nothing
     with pytest.raises(DeliveryFailed, match="account check failed") as raised:
         deliver(ctx, _Profile({}), records, SETTINGS, KEY)
     assert ctx.account is None and KEY not in str(raised.value)
+
+
+@pytest.mark.parametrize("status", [200, 202, 204])
+def test_an_undocumented_publish_answer_is_not_delivered(status):  # -delivery-6: only 201 is documented
+    from tap_plugin.regscale.delivery import Response
+
+    class _Publish(_Answers):
+        def request(self, method, path, *, json=None):
+            if path.endswith("/vdr/publish/"):
+                return Response(status=status, body={})
+            return super().request(method, path, json=json)
+
+    ctx = Ctx()
+    records = build_records([finding(1)], source="tap", vdr_scheme="max", unscored_severity="critical")
+    with pytest.raises(DeliveryFailed, match="undocumented answer"):
+        deliver(ctx, _Publish({"accepted": 1, "created": 1, "rejected": []}), records, SETTINGS, KEY)
+    assert [o[0] for o in ctx.outcomes()] == ["delivered", "unknown"]

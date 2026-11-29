@@ -93,3 +93,16 @@ def test_the_state_file_is_owner_only(mock):  # req-regscale-fake-6: it holds ev
     finally:
         os.umask(old)
     assert stat.S_IMODE(state.stat().st_mode) == 0o600
+
+
+def test_a_planted_symlink_is_never_followed(tmp_path):  # req-regscale-fake-6
+    from tap_plugin.regscale.management.commands.regscale_mock_trust_center import _write_private
+
+    victim = tmp_path / "victim"
+    victim.write_text("keep me")
+    state = tmp_path / "state.json"
+    (tmp_path / ".state.json.tmp").symlink_to(victim)  # the old fixed staging path
+    _write_private(state, "{}")
+    assert victim.read_text() == "keep me"
+    assert state.read_text() == "{}" and not state.is_symlink()
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".state.json.tmp", "state.json", "victim"]
