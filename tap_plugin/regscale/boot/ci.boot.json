@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "regscale CI record (req-boot-bootstrap-ci-record) — the stack this plugin's own tests run in, and the one claim per-plugin CI is allowed to make: that regscale is correct against the dependencies it DECLARES and nothing else. Install set is exactly the depends_on closure (compliance_core pinned at its released tag v0.9.0, fedramp_20x_vdr at v0.2.0, and computing_core at v0.12.0, which fedramp_20x_vdr depends on) plus regscale itself, pinned at its release tag (v0.1.0 from the first release, which release-please then advances); the consumer flips the self entry to editable so the CHECKOUT under test runs. Population is empty: the plugin ships no GRIFT. DELIBERATELY EXCLUDED: every other plugin, all credentials, all required_secrets, and any step that reaches the network — the plugin's tests run against a loopback fake Trust Center (req-regscale-fake). Reproduce CI exactly: spawn --from 'git+https://github.com/unified-systems-com/regscale-tap@<release tag>#ci' --dev-plugins regscale",
+  "description": "regscale CI record (req-boot-bootstrap-ci-record) — the stack this plugin's own tests run in, and the one claim per-plugin CI is allowed to make: that regscale is correct against the dependencies it DECLARES and nothing else. Install set is exactly the depends_on closure (compliance_core pinned at its released tag v0.9.0, fedramp_20x_vdr at v0.4.0, and computing_core at v0.13.0, which fedramp_20x_vdr depends on) plus regscale itself, pinned at its release tag (v0.1.0 from the first release, which release-please then advances); the consumer flips the self entry to editable so the CHECKOUT under test runs. Population is empty: the plugin ships no GRIFT. DELIBERATELY EXCLUDED: every other plugin, all credentials, all required_secrets, and any step that reaches the network — the plugin's tests run against a loopback fake Trust Center (req-regscale-fake). Reproduce CI exactly: spawn --from 'git+https://github.com/unified-systems-com/regscale-tap@<release tag>#ci' --dev-plugins regscale",
   "install": {
     "plugins": [
       {
@@ -29,8 +29,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/fedramp-20x-vdr-tap",
-          "rev": "v0.3.0",
-          "commit": "25f480e32cdce7dcbabc2b52e37413d96c87548f"
+          "rev": "v0.4.0",
+          "commit": "a66f08025de09eee250ae59c27fc2b1711dff253"
         }
       },
       {
