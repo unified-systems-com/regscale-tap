@@ -30,6 +30,6 @@ jobs:
     # over the plugin's models. Renovate does not track this pin: move it on purpose. The release-sbom and
     # nightly callers move with it to v0.6.0: at that commit release-sbom runs the compatibility-floor gate
     # (python -m tap.compat_floor) on the built wheel, which an older caller would skip.
-    uses: unified-systems-com/tap/.github/workflows/plugin-ci.yml@9006ac12107c406fbf12a650dd4e8eb6492e86c9
+    uses: unified-systems-com/tap/.github/workflows/plugin-ci.yml@4c715006f3a71a2442d68705e689978eed1760d7
     with:
       plugin_slug: regscale
