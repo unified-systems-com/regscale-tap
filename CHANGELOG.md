@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.1](https://github.com/unified-systems-com/regscale-tap/compare/v0.3.0...v0.3.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* accept fedramp_20x_vdr v0.4 (range &gt;=0.4.0,&lt;0.5; CI record pinned to v0.4.0) ([c54f2e4](https://github.com/unified-systems-com/regscale-tap/commit/c54f2e48c3950c808b24b74550e28cab18e2c287))
+* accept fedramp_20x_vdr v0.4 (range &gt;=0.4.0,&lt;0.5; CI record pinned to v0.4.0) ([44dd57f](https://github.com/unified-systems-com/regscale-tap/commit/44dd57fef309a3fa3ed5f91fa2b3d706ec156ffd))
+
 ## [0.3.0](https://github.com/unified-systems-com/regscale-tap/compare/v0.2.0...v0.3.0) (2026-11-29)
 
 
