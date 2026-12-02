@@ -257,7 +257,7 @@ RID: `req-regscale-report`
 
 Status: `Implemented`
 
-The emitter reports through core's run report (`req-tap-cares-run-report`, `req-tap-cares-run-conclusion` in `spec-tap-cares-run.md`). It sends to one place, so it declares one scope, `Scope("destination", "<host>:<tenant>:system/<system_id>")`, built from the same host and tenant as the account identity. The scope is declared before the grid is read, so a run that faults still shows where it was sending.
+The emitter reports through core's run report (`req-tap-cares-run-report`, `req-tap-cares-run-conclusion` in `spec-tap-cares-run.md`). It sends to one place, so it declares one scope, `Scope("destination", "<host>:system/<system_id>")`, with the host taken from `base_url`. The tenant is left out: core masks every envelope string it finds in the report (`req-tap-cares-run-report-6`), and `tenant_schema` is one, so a key carrying it would be stored masked. The host is not an envelope string on its own (the envelope holds the whole URL), so it survives. The account identity keeps the tenant. The scope is declared before the grid is read, so a run that faults still shows where it was sending.
 
 A delivery that stops short is not a fault in the emitter. `deliver` raises `DeliveryFailed` with a `code`, and `emit` catches it, records it as an error diagnostic with that `message_code` and the failure text, and returns normally. The run then closes `status = complete` with the delivery result in its conclusion (`req-tap-cares-run-conclusion-8`). Only a fault (the grid unreadable, a bug) or core's own refusal (`confirm_account`'s `misconfigured`) raises and closes the run `failed`.
 
@@ -285,7 +285,7 @@ A delivery that stops short is not a fault in the emitter. `deliver` raises `Del
 
 | ACID | Title | Status | Description | Notes |
 | --- | --- | :---: | --- | --- |
-| req-regscale-report-1 | One Destination | Implemented | A complete send, sealed by core's `seal`, gives one `destination` scope keyed `<host>:<tenant>:system/<id>`, `complete`, conclusion `complete`, and the counts `selected`, `sendable`, `unsendable`. A dry run is `complete` and sends nothing. A fault raises with the scope already declared. | |
+| req-regscale-report-1 | One Destination | Implemented | A complete send, sealed by core's `seal`, gives one `destination` scope keyed `<host>:system/<id>`, unmasked when the envelope sets `tenant_schema`, `complete`, conclusion `complete`, and the counts `selected`, `sendable`, `unsendable`. A dry run is `complete` and sends nothing. A fault raises with the scope already declared. | |
 | req-regscale-report-2 | Stopping Short Is A Normal Return | Implemented | A rejected record gives a `partial` scope and conclusion; a refused key gives `failed` / `not_sent`; a refused ingest gives `failed` / `refused`. Each run returns normally (`status = complete`), carries its error diagnostic, and core accepts the report, with no `api_key` in it. | |
 | req-regscale-report-3 | Conclusion Worse Than The Scope | Implemented | One unsendable finding beside a delivered one gives a `complete` scope and conclusion `partial` / `publish_withheld`; every finding unsendable concludes `failed`, in a dry run as well. | |
 | req-regscale-report-4 | Nothing Selected | Implemented | With no finding selected outside a dry run, the scope is `failed` / `not_sent`, the conclusion `failed`, with a `NOTHING_SELECTED` warning and no error. | Q112b |

@@ -94,7 +94,7 @@ class TrustCenterVdrEmitter(EmitterBase):
         settings = self.config.settings
         system_id = int(settings["system_id"])
         client = TrustCenterClient(self.config.secret_data, ctx.deadline_at)
-        destination = Scope("destination", destination_key(client.host, client.tenant, system_id))
+        destination = Scope("destination", destination_key(client.host, system_id))
         ctx.report.declare_scopes([destination])
         stopped: DeliveryFailed | None = None
         try:
@@ -134,9 +134,14 @@ class TrustCenterVdrEmitter(EmitterBase):
         ctx.report.set_summary(_summary(outcome, records.selected, len(records.records), system_id, ctx.dry_run, stopped))
 
 
-def destination_key(host: str, tenant: str, system_id: int) -> str:
-    """The destination scope's key: the Trust Center endpoint, its tenant, and the system the findings go to."""
-    return f"{host}:{tenant}:system/{system_id}"
+def destination_key(host: str, system_id: int) -> str:
+    """The destination scope's key: the Trust Center host and the system the findings go to.
+
+    No tenant: core masks every envelope string found in the report (req-tap-cares-run-report-6), and `tenant_schema`
+    is one, so a key carrying it would be stored as `host:***REDACTED***:...`. The host is safe, because the envelope
+    holds the whole `base_url`, scheme included, never the bare host. The account identity keeps the tenant.
+    """
+    return f"{host}:system/{system_id}"
 
 
 def _summary(outcome: str, selected: int, sendable: int, system_id: int, dry_run: bool, stopped: DeliveryFailed | None) -> str:

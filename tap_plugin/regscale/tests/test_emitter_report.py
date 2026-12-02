@@ -56,12 +56,13 @@ class ReportCtx:
         return derive_outcome(self.sends, {})
 
 
-def emit(monkeypatch, fake: FakeTrustCenter, findings: list, *, dry_run: bool = False, settings: dict | None = None):
+def emit(monkeypatch, fake: FakeTrustCenter, findings: list, *, dry_run: bool = False, settings: dict | None = None,
+         envelope_extra: dict | None = None):
     monkeypatch.setattr(trust_center_vdr, "read_grid", lambda scheme: findings)
     ctx = ReportCtx(dry_run=dry_run)
     with fake.serve() as base:
         ctx.base = base
-        envelope = {"api_key": KEY, "base_url": base}
+        envelope = {"api_key": KEY, "base_url": base, **(envelope_extra or {})}
         config = EmitterConfig(uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), 1, 1, settings or SETTINGS, "s:k", envelope)
         TrustCenterVdrEmitter(config).emit(ctx)
         sealed = seal(ctx.report, outcome=ctx.delivery_outcome(), dry_run=dry_run, extra_values=[envelope])
@@ -82,9 +83,18 @@ def test_one_destination_declared_and_complete(monkeypatch, fake):  # req-regsca
     ctx, sealed = emit(monkeypatch, fake, [finding(1), finding(2)])
     [scope] = sealed.report["scopes"]
     assert scope["kind"] == "destination" and scope["status"] == "complete"
-    assert scope["key"] == destination_key(host_of(ctx.base), "-", 7)
+    assert scope["key"] == destination_key(host_of(ctx.base), 7)
     assert (sealed.status, sealed.conclusion) == ("complete", "complete")
     assert sealed.report["counts"]["component"] == {"selected": 2, "sendable": 2, "unsendable": 0}
+
+
+def test_the_scope_key_survives_core_masking_with_a_tenant(monkeypatch):  # req-regscale-report-1
+    tenant = "acme_federal"
+    fake = FakeTrustCenter([7], [ApiKey(KEY, allowed_source="tap", owner_id=42, tenant_schema=tenant)], tenant_schema=tenant)
+    ctx, sealed = emit(monkeypatch, fake, [finding(1)], envelope_extra={"tenant_schema": tenant})
+    [scope] = sealed.report["scopes"]
+    assert scope["key"] == destination_key(host_of(ctx.base), 7) and "REDACTED" not in str(sealed.report)
+    assert scope["status"] == "complete"
 
 
 def host_of(base: str) -> str:
@@ -159,4 +169,4 @@ def test_a_fault_raises_with_the_scope_declared(monkeypatch, fake):  # req-regsc
         config = EmitterConfig(uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), 1, 1, SETTINGS, "s:k", {"api_key": KEY, "base_url": base})
         with pytest.raises(RuntimeError, match="grid unreadable"):
             TrustCenterVdrEmitter(config).emit(ctx)
-    assert ctx.report.declared_scopes() == [Scope("destination", destination_key(host_of(base), "-", 7))]
+    assert ctx.report.declared_scopes() == [Scope("destination", destination_key(host_of(base), 7))]
