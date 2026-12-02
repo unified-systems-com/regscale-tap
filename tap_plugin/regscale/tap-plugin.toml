@@ -1,6 +1,6 @@
 manifest_version = "0"
 plugin_version = "0.3.1" # x-release-please-version
-requires_tap = ">=0.6.0"
+requires_tap = ">=0.6.4"  # core run report (Q108/Q113): emit/run(ctx) and ctx.report
 slug = "regscale"
 name = "TAP RegScale"
 description = "Emits a TAP instance's FedRAMP 20x VDR findings to a RegScale Trust Center, one ingest record per finding, and has Trust Center publish its Vulnerability Detail Report."
