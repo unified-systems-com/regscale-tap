@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.4.0](https://github.com/unified-systems-com/regscale-tap/compare/v0.3.1...v0.4.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* report through core's run report; a delivery that stops short is a normal return
+
+### Features
+
+* report through core's run report; a delivery that stops short is a normal return ([2b66740](https://github.com/unified-systems-com/regscale-tap/commit/2b667400be6c7e005ddee6eaa8560dacb27da06f))
+
+
+### Bug Fixes
+
+* the destination scope key leaves out the tenant, which core masks as an envelope value ([b26ec2f](https://github.com/unified-systems-com/regscale-tap/commit/b26ec2fc43d16c3b2384d96f9b1c66900eadbae5))
+
 ## [0.3.1](https://github.com/unified-systems-com/regscale-tap/compare/v0.3.0...v0.3.1) (2026-11-30)
 
 
