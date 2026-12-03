@@ -37,11 +37,22 @@ class Context(Protocol):
 
 
 class DeliveryFailed(RuntimeError):
-    """The run ends failed; the text is built only from documented fields, with the key redacted."""
+    """Delivery stopped short; the text is built only from documented fields, with the key redacted.
+
+    `code` is the run report's `message_code` for it (req-tap-cares-run-diagnostics). The emitter turns it
+    into an error diagnostic and the destination scope's status, and returns normally.
+    """
+
+    def __init__(self, message: str, *, code: str) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class AllFindingsUnsendable(DeliveryFailed):
     """Findings were selected but none could be sent (req-regscale-delivery-9)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, code="ALL_FINDINGS_UNSENDABLE")
 
 
 @dataclass
@@ -164,7 +175,10 @@ def deliver(ctx: Context, client: TrustCenterClient, records: Records, settings:
         profile = client.request("GET", "/api/auth/profile/")
         owner = profile_id(profile.body, api_key)
         if profile.status != 200 or owner is None:
-            raise DeliveryFailed(_redact(f"account check failed: status {profile.status} {_envelope_error(profile.body)}", api_key))
+            raise DeliveryFailed(
+                _redact(f"account check failed: status {profile.status} {_envelope_error(profile.body)}", api_key),
+                code="ACCOUNT_CHECK_FAILED",
+            )
         ctx.confirm_account(account_identity(client.host, client.tenant, owner))
 
     if not records.records:
@@ -185,10 +199,13 @@ def deliver(ctx: Context, client: TrustCenterClient, records: Records, settings:
     )
     if response.timed_out or response.status is None or response.status >= 500:
         ctx.record_outcome(permit, "unknown", response_status=response.status)
-        raise DeliveryFailed(f"ingest: no reliable answer (status {response.status})")
+        raise DeliveryFailed(f"ingest: no reliable answer (status {response.status})", code="INGEST_NO_ANSWER")
     if response.status != 202 or not isinstance(response.body, dict):
         ctx.record_outcome(permit, "refused", response_status=response.status)
-        raise DeliveryFailed(_redact(f"ingest refused: status {response.status} {_envelope_error(response.body)}", api_key))
+        raise DeliveryFailed(
+            _redact(f"ingest refused: status {response.status} {_envelope_error(response.body)}", api_key),
+            code="INGEST_REFUSED",
+        )
 
     body = response.body
     accepted = int(body.get("accepted") or 0)
@@ -221,7 +238,7 @@ def deliver(ctx: Context, client: TrustCenterClient, records: Records, settings:
 
     if blockers:
         reason = "ingest incomplete, report not published: " + ", ".join(blockers)
-        raise DeliveryFailed(_redact(reason, api_key))
+        raise DeliveryFailed(_redact(reason, api_key), code="PUBLISH_WITHHELD")
     if not settings["publish_report"]:
         return
 
@@ -231,13 +248,16 @@ def deliver(ctx: Context, client: TrustCenterClient, records: Records, settings:
     response = client.request("POST", f"/api/v1/fedramp/20x/systems/{system_id}/vdr/publish/")
     if response.timed_out or response.status is None or response.status >= 500:
         ctx.record_outcome(permit, "unknown", response_status=response.status)
-        raise DeliveryFailed(f"publish: no reliable answer (status {response.status})")
+        raise DeliveryFailed(f"publish: no reliable answer (status {response.status})", code="PUBLISH_NO_ANSWER")
     if response.status >= 300:
         ctx.record_outcome(permit, "refused", response_status=response.status)
-        raise DeliveryFailed(_redact(f"publish refused: status {response.status} {_envelope_error(response.body)}", api_key))
+        raise DeliveryFailed(
+            _redact(f"publish refused: status {response.status} {_envelope_error(response.body)}", api_key),
+            code="PUBLISH_REFUSED",
+        )
     if response.status != 201:  # the document defines only 201 VDRReportPublishResponse; any other 2xx proves nothing
         ctx.record_outcome(permit, "unknown", response_status=response.status)
-        raise DeliveryFailed(f"publish: undocumented answer (status {response.status})")
+        raise DeliveryFailed(f"publish: undocumented answer (status {response.status})", code="PUBLISH_UNDOCUMENTED")
     artifact = response.body.get("artifact") if isinstance(response.body, dict) else None
     reference = str(artifact.get("id")) if isinstance(artifact, dict) and artifact.get("id") is not None else None
     ctx.record_outcome(permit, "delivered", response_status=response.status, remote_reference=reference)

@@ -1,6 +1,6 @@
 manifest_version = "0"
 plugin_version = "0.3.1" # x-release-please-version
-requires_tap = ">=0.6.0"
+requires_tap = ">=0.6.4"  # core run report (Q108/Q113): emit/run(ctx) and ctx.report
 slug = "regscale"
 name = "TAP RegScale"
 description = "Emits a TAP instance's FedRAMP 20x VDR findings to a RegScale Trust Center, one ingest record per finding, and has Trust Center publish its Vulnerability Detail Report."
@@ -18,4 +18,4 @@ status = "compatible"
 [[boot.records]]
 name = "ci"
 description = "RESERVED NAME (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in — depends_on closure + self, offline, credential-free. The consumer flips self to editable."
-sha256 = "03db160e0ac2d2ed1183868bb4e42c19afd55dba4b8537f93994853ed297dc8a"
+sha256 = "0b3c001134f15c4d380db8613fdcf55ea8ff395633641f5725c732c8fe4585cf"

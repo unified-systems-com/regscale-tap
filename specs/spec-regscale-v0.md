@@ -46,6 +46,7 @@ What it deliberately does not do:
 | req-regscale-configuration | [The Run Configuration](#the-run-configuration) | In Development | System id, source value, VDR scheme, whether to publish, and the severity for unscored findings, at schema version 1. |
 | req-regscale-payload | [Finding To Ingest Record](#finding-to-ingest-record) | Implemented | The mapping from a finding and its evaluation to one ingest record, with unset kept unset. |
 | req-regscale-delivery | [Delivery](#delivery) | In Development | Record before send, one ingest request then one publish request per run, and the 202 mapped to an outcome. |
+| req-regscale-report | [The Run Report](#the-run-report) | Implemented | One destination scope whose status agrees with the delivery outcome; a delivery that stops short is an error diagnostic and a normal return, never an exception. |
 | req-regscale-remediation | [Closing Remediated Findings](#closing-remediated-findings) | In Development | A resolved finding is sent as remediated by ingest, and the field box confirms whether ingest honours it. |
 | req-regscale-fake | [The Fake Trust Center](#the-fake-trust-center) | In Development | A pure-stdlib fake built from the schema, plus an end-to-end test run as an operator. |
 | req-regscale-core-adapter | [RegScale Core Adapter](#regscale-core-adapter) | Backlog | The same findings sent to RegScale Core. |
@@ -215,21 +216,21 @@ Each run makes at most two requests: one ingest of every record, then, when `pub
 #### Implementation
 
 1. Confirm the account (`req-regscale-credential-2`).
-2. Build the records (`req-regscale-payload`). With no finding selected at all, the run concludes `not_sent` and makes no request. With findings selected but every one of them unsendable, the run makes no request and ends `failed`: the emitter raises `AllFindingsUnsendable`, whose text names the count and the scheme ("12 findings under scheme max have no first_detected_at; nothing was sent"). A run that could send nothing because the grid lacks data says so loudly, not as a quiet `not_sent`.
+2. Build the records (`req-regscale-payload`). With no finding selected at all, the run concludes `not_sent` and makes no request. With findings selected but every one of them unsendable, the run makes no request and concludes `failed` (`req-regscale-report`): `deliver` raises `AllFindingsUnsendable`, whose text names the count and the scheme ("12 findings under scheme max have no first_detected_at; nothing was sent"). A run that could send nothing because the grid lacks data says so loudly, not as a quiet `not_sent`.
 3. `permit = ctx.record_send("ingest")`. If `permit.proceed` is false, which is a dry run, stop there. Otherwise `POST {base_url}/api/v1/fedramp/20x/systems/{system_id}/vdr/findings/ingest/` with body `{"findings": [...]}`.
 4. Map the response with `ctx.record_outcome(permit, outcome, response_status=..., accepted=..., rejected=..., counts=...)`:
 
 | response | outcome | recorded |
 | --- | --- | --- |
 | 202, `rejected` empty | `delivered` | `accepted`; `counts` `{created, gap_fill_only, unsendable}` (`gap_fill_only` as a count of its indexes) |
-| 202, `rejected` not empty | `partial` | as above, plus `rejected` as a count; each rejected `index` and `error` goes in the job's failure text (see Failure text) |
+| 202, `rejected` not empty | `partial` | as above, plus `rejected` as a count; each rejected `index` and `error` goes in the failure text (see Failure text) |
 | 400, 401, 403, 404 | `refused` | `response_status`; the error envelope's `code` and `message` in the failure text (see Failure text) |
 | 5xx, timeout, connection reset after the request was sent | `unknown` | `response_status` when there is one |
 
-5. **Complete ingest gate.** The ingest is complete when its outcome is `delivered`, `accepted` equals the number of records sent, and the counts `gap_fill_only` and `unsendable` are both 0. A response that accepts fewer records than were sent without listing them in `rejected` is incomplete too: a record that goes missing silently still blocks the publish. Only then, and only when `publish_report` is set: `permit = ctx.record_send("publish")`, then `POST {base_url}/api/v1/fedramp/20x/systems/{system_id}/vdr/publish/`. Record it the same way, with the returned artifact id as `remote_reference`. An incomplete ingest makes no publish request, and the job's failure text names what blocked it (rejected, unaccounted-for, gap-fill-only or unsendable records, with their counts). The report Trust Center already holds stays as it was.
+5. **Complete ingest gate.** The ingest is complete when its outcome is `delivered`, `accepted` equals the number of records sent, and the counts `gap_fill_only` and `unsendable` are both 0. A response that accepts fewer records than were sent without listing them in `rejected` is incomplete too: a record that goes missing silently still blocks the publish. Only then, and only when `publish_report` is set: `permit = ctx.record_send("publish")`, then `POST {base_url}/api/v1/fedramp/20x/systems/{system_id}/vdr/publish/`. Record it the same way, with the returned artifact id as `remote_reference`. An incomplete ingest makes no publish request, and the failure text names what blocked it (rejected, unaccounted-for, gap-fill-only or unsendable records, with their counts). The report Trust Center already holds stays as it was.
 6. `ctx.record_versions(payload_format="trust-center-vdr-ingest", destination_api="trust-center-api-v1")`.
 
-**Failure text.** Only fields the Trust Center schema documents are copied from a response into the job's failure text: a rejected record's `index` and `error` (`VDRIngestRejectedRecordResponse`), and the standard error envelope's `code`, `message` and `request_id` (`ErrorEnvelopeDetail`). Nothing else is copied: no raw body, no headers, no other fields. Before it's recorded, every occurrence of the envelope's `api_key` in that text is replaced with `[redacted]`, so a destination that echoes the key can't put it on the grid. The text isn't truncated (no limit is set, per `req-tap-cares-v0-emitter`'s uncapped failure text).
+**Failure text.** The failure text is the message of the run report's error diagnostic and of the destination scope (`req-regscale-report`). Only fields the Trust Center schema documents are copied from a response into it: a rejected record's `index` and `error` (`VDRIngestRejectedRecordResponse`), and the standard error envelope's `code`, `message` and `request_id` (`ErrorEnvelopeDetail`). Nothing else is copied: no raw body, no headers, no other fields. Before it's recorded, every occurrence of the envelope's `api_key` in that text is replaced with `[redacted]`, so a destination that echoes the key can't put it on the grid. The text isn't truncated: a diagnostic's message has no bound. The report's summary has core's 2048-character bound, so it names only the diagnostic's code, never the text.
 
 There is one attempt per operation, with no retries in v0 (`req-tap-cares-v0-emitter-18`). Core can't cut a socket that's already open (`req-tap-cares-v0-emitter-15`), so the emitter bounds its own I/O by the run's deadline. Each request's connect and read timeout is the time left until `ctx.deadline_at`, measured when the request starts. That adds no new number: `DEADLINE` stays the only bound, and a stalled Trust Center can't hold a worker past it. A request whose timeout fires records `unknown`. A non-empty `gap_fill_only` means the key isn't bound to the configured source, so those records only filled blank fields. The run records the count. The ingest outcome stays `delivered`, because Trust Center accepted the records, but the ingest isn't complete, so step 5 doesn't publish.
 
@@ -245,8 +246,49 @@ There is one attempt per operation, with no retries in v0 (`req-tap-cares-v0-emi
 | req-regscale-delivery-5 | Refused On Auth | Implemented | A wrong key records `refused` with status 401, and no publish is attempted. | |
 | req-regscale-delivery-6 | Publish Only After A Complete Ingest | Implemented | With `publish_report` set, a complete ingest is followed by exactly one `publish` attempt. With it unset, or after a `partial`, `refused` or `unknown` ingest, or one with `accepted` below the records sent, or with `gap_fill_only` or `unsendable` above 0, there is none, and the failure text names the blocking counts. | Fails closed on known omissions. |
 | req-regscale-delivery-8 | I/O Bounded By The Deadline | Implemented | Against a fake that accepts the connection and never answers, the request ends by `deadline_at` and records `unknown`, and the worker is free. | Core can't cut an open socket. |
-| req-regscale-delivery-9 | All Unsendable Is Loud | Implemented | With three selected findings and none having `first_detected_at`, the fake receives no request, and the job ends `failed` with failure text naming 3 and the scheme. With no finding selected, the job concludes `not_sent` and isn't failed. | |
+| req-regscale-delivery-9 | All Unsendable Is Loud | Implemented | With three selected findings and none having `first_detected_at`, the fake receives no request, and the run concludes `failed` with failure text naming 3 and the scheme. With no finding selected, the outcome is `not_sent` and the run raises nothing; its conclusion is `req-regscale-report-4`. | Before the run report the no-finding case was not failed; Q112b (2026-12-01) makes `not_sent` outside a dry run a failed destination. |
 | req-regscale-delivery-7 | No Retry | Proposed | A 503 on ingest records `unknown`, and the fake receives one ingest request in that run. | |
+
+### The Run Report
+
+----
+
+RID: `req-regscale-report`
+
+Status: `Implemented`
+
+The emitter reports through core's run report (`req-tap-cares-run-report`, `req-tap-cares-run-conclusion` in `spec-tap-cares-run.md`). It sends to one place, so it declares one scope, `Scope("destination", "<host>:system/<system_id>")`, with the host taken from `base_url`. The tenant is left out: core masks every envelope string it finds in the report (`req-tap-cares-run-report-6`), and `tenant_schema` is one, so a key carrying it would be stored masked. The host is not an envelope string on its own (the envelope holds the whole URL), so it survives. The account identity keeps the tenant. The scope is declared before the grid is read, so a run that faults still shows where it was sending.
+
+A delivery that stops short is not a fault in the emitter. `deliver` raises `DeliveryFailed` with a `code`, and `emit` catches it, records it as an error diagnostic with that `message_code` and the failure text, and returns normally. The run then closes `status = complete` with the delivery result in its conclusion (`req-tap-cares-run-conclusion-8`). Only a fault (the grid unreadable, a bug) or core's own refusal (`confirm_account`'s `misconfigured`) raises and closes the run `failed`.
+
+#### Implementation
+
+`emitters/trust_center_vdr.py`, `emit`:
+
+1. Build the client, declare the destination scope.
+2. Read the grid and build the records; set the counts `selected`, `sendable` and `unsendable` (`ctx.report.count`).
+3. Call `deliver`; catch `DeliveryFailed`.
+4. Read `ctx.delivery_outcome()` and map it with core's `outcome_scope` to the scope status: `delivered`, or `not_sent` in a dry run, is `complete`; `partial` is `partial`; `refused`, `unknown`, and `not_sent` outside a dry run are `failed` with the outcome as the reason. The scope's message is the failure text, when there is one.
+5. When delivery stopped short but the scope is still `complete` (every record sent was accepted but the report was withheld for unsendable findings, or a dry run found every finding unsendable), `ctx.report.conclude` states a worse conclusion than the scope: `partial` after a delivered ingest, otherwise `failed`, with the diagnostic code in lower case as the reason.
+6. With nothing selected outside a dry run, a `NOTHING_SELECTED` warning names the scheme.
+7. `set_summary`: how many findings were sent to which system and the outcome, or in a dry run how many would have been, plus the diagnostic code when delivery stopped short.
+
+| `message_code` | Raised when |
+| --- | --- |
+| `ACCOUNT_CHECK_FAILED` | The profile read before the first send did not answer 200 with a usable id. |
+| `ALL_FINDINGS_UNSENDABLE` | Findings were selected and none has a first-seen time. |
+| `INGEST_NO_ANSWER` / `INGEST_REFUSED` | The ingest answered 5xx or not at all / anything but 202. |
+| `PUBLISH_WITHHELD` | The ingest was incomplete, so the report was not published. |
+| `PUBLISH_NO_ANSWER` / `PUBLISH_REFUSED` / `PUBLISH_UNDOCUMENTED` | The publish answered 5xx or not at all / 3xx or 4xx / a 2xx other than 201. |
+
+#### Acceptance Criteria
+
+| ACID | Title | Status | Description | Notes |
+| --- | --- | :---: | --- | --- |
+| req-regscale-report-1 | One Destination | Implemented | A complete send, sealed by core's `seal`, gives one `destination` scope keyed `<host>:system/<id>`, unmasked when the envelope sets `tenant_schema`, `complete`, conclusion `complete`, and the counts `selected`, `sendable`, `unsendable`. A dry run is `complete` and sends nothing. A fault raises with the scope already declared. | |
+| req-regscale-report-2 | Stopping Short Is A Normal Return | Implemented | A rejected record gives a `partial` scope and conclusion; a refused key gives `failed` / `not_sent`; a refused ingest gives `failed` / `refused`. Each run returns normally (`status = complete`), carries its error diagnostic, and core accepts the report, with no `api_key` in it. | |
+| req-regscale-report-3 | Conclusion Worse Than The Scope | Implemented | One unsendable finding beside a delivered one gives a `complete` scope and conclusion `partial` / `publish_withheld`; every finding unsendable concludes `failed`, in a dry run as well. | |
+| req-regscale-report-4 | Nothing Selected | Implemented | With no finding selected outside a dry run, the scope is `failed` / `not_sent`, the conclusion `failed`, with a `NOTHING_SELECTED` warning and no error. | Q112b |
 
 ### Closing Remediated Findings
 
