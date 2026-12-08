@@ -1,14 +1,14 @@
 manifest_version = "0"
 plugin_version = "0.4.0" # x-release-please-version
-requires_tap = ">=0.6.4"  # core run report (Q108/Q113): emit/run(ctx) and ctx.report
+requires_tap = ">=0.7.1"  # fleet floor (tap#1760); first floored at 0.6.4 for the core run report (Q108/Q113): emit/run(ctx) and ctx.report
 slug = "regscale"
 name = "TAP RegScale"
 description = "Emits a TAP instance's FedRAMP 20x VDR findings to a RegScale Trust Center, one ingest record per finding, and has Trust Center publish its Vulnerability Detail Report."
 
 depends_on = [
-    { slug = "compliance_core", note = "vocabulary dependency: the emitter reads compliance_core__compliance_finding and compliance_core__compliance_vulnerability and follows CONCERNS_COMPLIANCE_VULNERABILITY (req-regscale-payload)." },
-    { slug = "computing_core", note = "vocabulary dependency: the emitter reads the name of an exposure's owning computing_core__program to title its record (req-regscale-payload)." },
-    { slug = "fedramp_20x_vdr", note = "import dependency: payload imports fedramp_20x_vdr.evaluations.backed_factors for the factors it sends; vocabulary dependency: it reads fedramp_20x_vdr__vdr_exposure and __vdr_evaluation under the configured scheme and follows EVALUATES_EXPOSURE, EXPOSES_COMPLIANCE_FINDING, RUNS_IN_CONTAINER and OWNED_BY_PROGRAM (req-regscale-payload)." },
+    { slug = "compliance_core", min_version = "0.9.3", note = "vocabulary dependency: the emitter reads compliance_core__compliance_finding and compliance_core__compliance_vulnerability and follows CONCERNS_COMPLIANCE_VULNERABILITY (req-regscale-payload). Floor v0.9.3: its release on the TAP 0.7.1 floor (tap#1760)." },
+    { slug = "computing_core", min_version = "0.13.1", note = "vocabulary dependency: the emitter reads the name of an exposure's owning computing_core__program to title its record (req-regscale-payload). Floor v0.13.1: its release on the TAP 0.7.1 floor (tap#1760)." },
+    { slug = "fedramp_20x_vdr", min_version = "0.5.2", note = "import dependency: payload imports fedramp_20x_vdr.evaluations.backed_factors for the factors it sends; vocabulary dependency: it reads fedramp_20x_vdr__vdr_exposure and __vdr_evaluation under the configured scheme and follows EVALUATES_EXPOSURE, EXPOSES_COMPLIANCE_FINDING, RUNS_IN_CONTAINER and OWNED_BY_PROGRAM (req-regscale-payload). Floor v0.5.2: its release on the TAP 0.7.1 floor (tap#1760)." },
 ]
 
 # Pure Python. TLS goes through requests on the instance's own OpenSSL; no crypto of its own.
@@ -18,4 +18,4 @@ status = "compatible"
 [[boot.records]]
 name = "ci"
 description = "RESERVED NAME (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in — depends_on closure + self, offline, credential-free. The consumer flips self to editable."
-sha256 = "9776b9a1780a1936ec6a76b484bedaa147454e98ef57a2de66af8411bfd3ac2d"
+sha256 = "bd170e9278f418e034e3d0250b783c86135ceb0bd968f96a0e8707f3efc391ca"
