@@ -1,5 +1,5 @@
 manifest_version = "0"
-plugin_version = "0.4.0" # x-release-please-version
+plugin_version = "0.4.1" # x-release-please-version
 requires_tap = ">=0.7.1"  # fleet floor (tap#1760); first floored at 0.6.4 for the core run report (Q108/Q113): emit/run(ctx) and ctx.report
 slug = "regscale"
 name = "TAP RegScale"
@@ -18,4 +18,4 @@ status = "compatible"
 [[boot.records]]
 name = "ci"
 description = "RESERVED NAME (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in — depends_on closure + self, offline, credential-free. The consumer flips self to editable."
-sha256 = "bd170e9278f418e034e3d0250b783c86135ceb0bd968f96a0e8707f3efc391ca"
+sha256 = "2c24932ac87697b34dc9c17f261fa4c4fa5bfb20156a617da3aeaafac51bc497"
