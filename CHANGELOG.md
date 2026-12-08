@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.1](https://github.com/unified-systems-com/regscale-tap/compare/v0.4.0...v0.4.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* raise the tap floor to v0.7.1; hold the CA bundle in memory (tap[#1760](https://github.com/unified-systems-com/regscale-tap/issues/1760)) ([53d0f2f](https://github.com/unified-systems-com/regscale-tap/commit/53d0f2fa8e92431a521b7c2479be3edfd12fd5a0))
+* raise the tap floor to v0.7.1; hold the CA bundle in memory (tap[#1760](https://github.com/unified-systems-com/regscale-tap/issues/1760)) ([01c646c](https://github.com/unified-systems-com/regscale-tap/commit/01c646c6b5eef3e421887bb03d11bf91bef7a738)), refs [#20](https://github.com/unified-systems-com/regscale-tap/issues/20)
+
 ## [0.4.0](https://github.com/unified-systems-com/regscale-tap/compare/v0.3.1...v0.4.0) (2026-12-03)
 
 
