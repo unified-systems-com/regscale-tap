@@ -106,3 +106,66 @@ def test_a_planted_symlink_is_never_followed(tmp_path):  # req-regscale-fake-6
     assert victim.read_text() == "keep me"
     assert state.read_text() == "{}" and not state.is_symlink()
     assert sorted(p.name for p in tmp_path.iterdir()) == [".state.json.tmp", "state.json", "victim"]
+
+
+def test_the_ca_bundle_is_never_written_to_disk(tmp_path, monkeypatch):  # req-regscale-credential-6, regscale-tap#20
+    """The bundle is held in memory: no temporary file is made, and the temp directory is unchanged by a request."""
+    import tempfile
+
+    cert, key = _self_signed(tmp_path)
+    # No state file: the mock's own private write would otherwise use tempfile in this process.
+    httpd = build_server(build_app(api_key="mock-key-1", systems=[1], source=None), port=0, cert=cert, key=key, state_file=None)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    envelope = {"base_url": f"https://{LOOPBACK}:{httpd.server_port}", "api_key": "mock-key-1", "ca_bundle": cert.read_text()}
+    temp_dir = tmp_path / "tmp"
+    temp_dir.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp_dir))
+
+    def no_temp_files(*args, **kwargs):
+        raise AssertionError("the client made a temporary file")
+
+    for name in ("NamedTemporaryFile", "TemporaryFile", "mkstemp", "mkdtemp", "SpooledTemporaryFile"):
+        monkeypatch.setattr(tempfile, name, no_temp_files)
+    try:
+        client = _client(envelope)
+        try:
+            assert client.request("GET", "/api/auth/profile/").status == 200
+        finally:
+            client.close()
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join()
+    assert list(temp_dir.iterdir()) == []
+
+
+def test_the_ca_bundle_is_the_only_trust_store(mock):  # req-regscale-credential-6
+    """requests' default bundle (certifi) is never loaded beside the envelope's, even after a request."""
+    envelope, _ = mock
+    client = _client(envelope)
+    try:
+        assert client.request("GET", "/api/auth/profile/").status == 200
+        adapter = client._session.get_adapter(envelope["base_url"])
+        assert len(adapter.ssl_context.get_ca_certs()) == 1
+    finally:
+        client.close()
+
+
+def test_a_server_the_bundle_does_not_hold_is_refused(mock, tmp_path):  # req-regscale-credential-6
+    envelope, state = mock
+    other_dir = tmp_path / "other"
+    other_dir.mkdir()
+    other, _ = _self_signed(other_dir)
+    client = _client({**envelope, "ca_bundle": other.read_text()})
+    try:
+        response = client.request("GET", "/api/auth/profile/")
+    finally:
+        client.close()
+    assert response.status is None and response.timed_out  # the handshake fails; nothing reaches the mock
+    assert not state.exists() or json.loads(state.read_text())["request_log"] == []
+
+
+def test_a_bundle_with_no_certificate_is_refused_when_built():  # req-regscale-credential-6
+    with pytest.raises(ValueError, match="no usable PEM certificate"):
+        _client({"base_url": "https://trust.example", "api_key": "k", "ca_bundle": "not a certificate"})

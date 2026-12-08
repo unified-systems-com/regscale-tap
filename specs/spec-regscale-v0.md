@@ -74,7 +74,7 @@ Neither overlap is allowed. Two runs of one configuration would race each other'
   - `CONFIG_SCHEMA` and `CONFIG_SCHEMA_VERSION = 1` (`req-regscale-configuration`);
   - `OVERLAP_WITHIN_CONFIGURATION = False` and `OVERLAP_ACROSS_CONFIGURATIONS = False`.
 - `tap_plugin/regscale/apps.py`: `RegscaleConfig.ready()` calls `register_emitter`.
-- HTTP goes through `requests`, which TAP core already ships (George, Q126b: no new dependency), declared in `pyproject.toml`. Each request uses a `requests.Session` with `trust_env = False` and `allow_redirects=False`; `verify` is the envelope's CA bundle when set.
+- HTTP goes through `requests`, which TAP core already ships (George, Q126b: no new dependency), declared in `pyproject.toml`. Each request uses a `requests.Session` with `trust_env = False` and `allow_redirects=False`. When the envelope sets `ca_bundle`, the session verifies `https` against it alone, loaded in memory with `ssl.create_default_context(cadata=...)` and mounted through a `requests` `HTTPAdapter`; the bundle is never written to disk, so a killed run leaves no file behind (regscale-tap#20, the plugin storage standard).
 - `on_abort` is not implemented. Trust Center has no delivery to undo, because an ingest is idempotent.
 - The manifest declares `depends_on` `compliance_core` and `fedramp_20x_vdr` (vocabulary dependencies: the emitter reads their types), and `[fips] status = "compatible"`.
 
@@ -110,7 +110,7 @@ At run start, before the first send and only when the run isn't a dry run (`ctx.
 | --- | --- |
 | `api_key` | Required, non-empty. Sent as `X-API-Key`. A tenant API key with scope `fedramp.vdr.write`, owned by a dedicated minimal-role service user, bound with `allowed_source` to the configuration's `source`. |
 | `base_url` | Required, `format: uri`, `https` scheme. The Trust Center API root, for example `https://api.trust.regscale.com`. |
-| `ca_bundle` | Optional PEM text. When set, it is the only trust store. |
+| `ca_bundle` | Optional PEM text. When set, it is the only trust store, held in memory and never written to disk. |
 | `tenant_schema` | Optional. Sent as `X-Tenant-Schema` on every request, for a shared host where authentication needs it. Absent means the header is not sent. |
 
 **Self-test (George, Q128a).** `self_test(cls, config)` is the same profile call: one read-only request, no writes, bounded by core's `LIVE_CHECK_TIMEOUT_SECONDS`, as the house standard for self-tests sets (`spec-tap-cares-collector.md` § Live Check Boundary). A refused key is `misconfigured`, and an unreachable host or a timeout is `error`. Core runs it as phase 1 of every emission, dry runs included, and as the whole of a `--self-test` run. So a dry run makes exactly this one read and nothing else. The account check in `emit` stays separate, because `confirm_account` needs the run's context, and it's skipped in a dry run.
@@ -123,6 +123,7 @@ At run start, before the first send and only when the run isn't a dry run (`ctx.
 | req-regscale-credential-2 | Account Confirmed First | Implemented | The emitter calls `confirm_account` before its first `record_send`. A host, tenant or profile id different from the previous run's ends the run misconfigured, and no ingest is attempted. Two tenants on one host with the same profile id give different identities. | |
 | req-regscale-credential-3 | Tenant Header Only When Set | Implemented | With `tenant_schema` absent, no request carries `X-Tenant-Schema`; with it set, every request does. | |
 | req-regscale-credential-4 | Nothing Persisted | Implemented | No grid node, log line or attempt record contains `api_key`, including when the fake echoes the key back in a rejected record's `error` and in an error envelope's `message`. | Reflection through response text is the case to test. |
+| req-regscale-credential-6 | CA Bundle Held In Memory | Implemented | With `ca_bundle` set, the client reaches a TLS server whose certificate the bundle holds, refuses one it does not hold, trusts nothing beyond the bundle, and writes no file: no temporary file is created and the temp directory is unchanged across a request. A bundle with no usable certificate is refused when the client is built. | regscale-tap#20 |
 
 ### The Run Configuration
 

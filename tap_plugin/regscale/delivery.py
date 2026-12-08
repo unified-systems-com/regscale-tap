@@ -10,14 +10,14 @@ import re
 
 import json
 
-import os
-import tempfile
+import ssl
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
 import requests
+from requests.adapters import HTTPAdapter
 from tap_cares.collectors.timeout import CeilingExceeded, run_with_ceiling
 
 from tap_plugin.regscale.payload import Records
@@ -55,6 +55,34 @@ class AllFindingsUnsendable(DeliveryFailed):
         super().__init__(message, code="ALL_FINDINGS_UNSENDABLE")
 
 
+class _InMemoryTrustAdapter(HTTPAdapter):
+    """Verifies the server against the envelope's CA bundle alone, held in memory (regscale-tap#20).
+
+    The bundle is loaded with `ssl.create_default_context(cadata=...)`, so it never touches disk and a killed
+    run leaves nothing behind. The context goes to every pool this adapter opens.
+    """
+
+    def __init__(self, ca_bundle: str) -> None:
+        # Set before HTTPAdapter.__init__, which calls init_poolmanager.
+        self.ssl_context = ssl.create_default_context(cadata=ca_bundle)
+        super().__init__()
+
+    def init_poolmanager(self, *args: Any, **kwargs: Any) -> None:
+        kwargs["ssl_context"] = self.ssl_context
+        super().init_poolmanager(*args, **kwargs)
+
+    def proxy_manager_for(self, *args: Any, **kwargs: Any) -> Any:
+        kwargs["ssl_context"] = self.ssl_context
+        return super().proxy_manager_for(*args, **kwargs)
+
+    def cert_verify(self, conn: Any, url: str, verify: Any, cert: Any) -> None:
+        super().cert_verify(conn, url, verify, cert)
+        # With verify=True, requests points the connection at its default bundle (certifi), and urllib3 would
+        # load that into this context beside the envelope's. Clearing it keeps the bundle the only trust store.
+        conn.ca_certs = None
+        conn.ca_cert_dir = None
+
+
 @dataclass
 class Response:
     status: int | None
@@ -78,12 +106,13 @@ class TrustCenterClient:
         self._session.headers["X-API-Key"] = envelope["api_key"]
         if envelope.get("tenant_schema"):
             self._session.headers["X-Tenant-Schema"] = envelope["tenant_schema"]
-        self._verify: bool | str = True
         if envelope.get("ca_bundle"):
-            handle = tempfile.NamedTemporaryFile("w", suffix=".pem", delete=False)  # noqa: SIM115
-            with handle:
-                handle.write(envelope["ca_bundle"])
-            self._verify = handle.name
+            # In memory, never a file (regscale-tap#20). Mounted for https only: plain http is the loopback fake.
+            try:
+                adapter = _InMemoryTrustAdapter(envelope["ca_bundle"])
+            except ssl.SSLError as exc:
+                raise ValueError("Trust Center ca_bundle holds no usable PEM certificate") from exc
+            self._session.mount("https://", adapter)
         # The destination as the account identity names it: host, any explicit port, and the base path, so
         # two endpoints on one hostname are two identities (req-regscale-credential-2).
         self.host = f"{(parts.hostname or '')}{f':{parts.port}' if parts.port else ''}{parts.path}"
@@ -91,11 +120,6 @@ class TrustCenterClient:
 
     def close(self) -> None:
         self._session.close()
-        if isinstance(self._verify, str):
-            try:
-                os.unlink(self._verify)
-            except OSError:
-                pass
 
     def _timeout(self) -> float:
         left = (self._deadline_at - datetime.now(UTC)).total_seconds()
@@ -114,7 +138,7 @@ class TrustCenterClient:
         def attempt() -> Response:
             response = self._session.request(
                 method, self._base + path, json=json, timeout=self._timeout(),
-                allow_redirects=False, verify=self._verify,
+                allow_redirects=False, verify=True,
             )
             try:
                 body = response.json()
