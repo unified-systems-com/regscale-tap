@@ -176,6 +176,12 @@ _OWNERS = (
     "RETURN x.entity_id AS exposure_id, p.name AS name"
 )
 
+#: A host owns an exposure when no container runs it (owner_kind `host`, fedramp_20x_vdr 0.5.3): a VM finding.
+_HOST_OWNERS = (
+    "MATCH " + _X + "-[:OWNED_BY_HOST__fedramp_20x_vdr]->(h:computing_core__host) "
+    "RETURN x.entity_id AS exposure_id, h.name AS name"
+)
+
 _VULNERABILITIES = (
     "MATCH (f:compliance_core__compliance_finding)-[:CONCERNS_COMPLIANCE_VULNERABILITY__compliance_core]->"
     "(v:compliance_core__compliance_vulnerability) "
@@ -230,6 +236,8 @@ def read_grid(vdr_scheme: str, *, db_alias: str = "default") -> list[Finding]:
     of_finding = {str(row["exposure_id"]): row for row in _rows(_EXPOSED) if str(row.get("exposure_id")) in evaluated}
     containers = {str(row["exposure_id"]): row.get("name") or "" for row in _rows(_CONTAINERS)}
     owners = {str(row["exposure_id"]): row.get("name") or "" for row in _rows(_OWNERS)}
+    # An exposure has one owner, so a host owner and a program owner never name the same exposure.
+    owners.update({str(row["exposure_id"]): row.get("name") or "" for row in _rows(_HOST_OWNERS)})
     backed = backed_factors(sorted(evaluated), scheme=vdr_scheme, db_alias=db_alias)
 
     out: list[Finding] = []

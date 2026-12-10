@@ -41,6 +41,7 @@ def test_grid_typed_values_serialize(monkeypatch):  # req-regscale-payload-1
         }],
         "RUNS_IN_CONTAINER": [],
         "OWNED_BY_PROGRAM": [],
+        "OWNED_BY_HOST": [],
         "CONCERNS_COMPLIANCE_VULNERABILITY": [
             {"source": "github_core", "source_key": "k1", "vuln_id": "CVE-2025-0001", "aliases": [], "cvss_score": "7.5"}
         ],
@@ -79,10 +80,40 @@ def test_an_exposure_without_its_finding_key_is_not_sent(monkeypatch):  # req-re
             {"exposure_id": x, "entity_id": f"e{x}", "source": "q", "source_key": f"k{x}", "name": "", "summary": "",
              "description": "", "status": "open", "first_detected_at": "2026-11-01T00:00:00Z"} for x in ("x1", "x2", "x3")
         ],
-        "RUNS_IN_CONTAINER": [], "OWNED_BY_PROGRAM": [], "CONCERNS_COMPLIANCE_VULNERABILITY": [],
+        "RUNS_IN_CONTAINER": [], "OWNED_BY_PROGRAM": [], "OWNED_BY_HOST": [], "CONCERNS_COMPLIANCE_VULNERABILITY": [],
     }
     monkeypatch.setattr(payload, "_rows", lambda q: next(v for e, v in answers.items() if e in q))
     fake = types.ModuleType("tap_plugin.fedramp_20x_vdr.evaluations")
     fake.backed_factors = lambda ids, *, scheme, db_alias: {}
     monkeypatch.setitem(sys.modules, "tap_plugin.fedramp_20x_vdr.evaluations", fake)
     assert [f.exposure_key["finding_source_key"] for f in read_grid("max")] == ["k3"]
+
+
+def test_a_host_owned_exposure_is_titled_with_its_host(monkeypatch):  # req-regscale-payload-8
+    """A VM finding on two hosts is two records, each titled with its own host (owner_kind `host`, SAV-1)."""
+    import sys
+    import types
+
+    def exposure(xid, host):
+        return {"exposure_id": xid, "exposure_status": "open", "finding_source": "qualys", "finding_source_key": "k1",
+                "component_ref": "pkg", "owner_kind": "host", "owner_ref": host, "container_ref": ""}
+
+    answers = {
+        "EVALUATES_EXPOSURE": [exposure("x1", "h1"), exposure("x2", "h2")],
+        "EXPOSES_COMPLIANCE_FINDING": [
+            {"exposure_id": x, "entity_id": "e1", "source": "qualys", "source_key": "k1", "name": "CVE-2025-0001 openssl",
+             "summary": "", "description": "", "status": "open", "first_detected_at": "2026-11-01T00:00:00Z"}
+            for x in ("x1", "x2")
+        ],
+        "RUNS_IN_CONTAINER": [], "OWNED_BY_PROGRAM": [],
+        "OWNED_BY_HOST": [{"exposure_id": "x1", "name": "vm-a"}, {"exposure_id": "x2", "name": "vm-b"}],
+        "CONCERNS_COMPLIANCE_VULNERABILITY": [],
+    }
+    monkeypatch.setattr(payload, "_rows", lambda q: next(v for e, v in answers.items() if e in q))
+    fake = types.ModuleType("tap_plugin.fedramp_20x_vdr.evaluations")
+    fake.backed_factors = lambda ids, *, scheme, db_alias: {}
+    monkeypatch.setitem(sys.modules, "tap_plugin.fedramp_20x_vdr.evaluations", fake)
+    records = build_records(read_grid("max"), source="tap", vdr_scheme="max", unscored_severity="medium").records
+    assert sorted(r["title"] for r in records) == ["CVE-2025-0001 openssl [vm-a]", "CVE-2025-0001 openssl [vm-b]"]
+    assert len({r["external_id"] for r in records}) == 2
+    assert {r["raw_payload"]["exposure"]["owner_kind"] for r in records} == {"host"}
