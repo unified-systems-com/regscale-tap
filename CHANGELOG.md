@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.2](https://github.com/unified-systems-com/regscale-tap/compare/v0.4.1...v0.4.2) (2026-12-10)
+
+
+### Bug Fixes
+
+* title a host-owned exposure with its host ([678611d](https://github.com/unified-systems-com/regscale-tap/commit/678611ddafa401c95c83df0e7999e47082ca6b2f))
+* title a host-owned exposure with its host ([4793307](https://github.com/unified-systems-com/regscale-tap/commit/4793307521537bb8b8ab2256ed86cee2aff877b7))
+
 ## [0.4.1](https://github.com/unified-systems-com/regscale-tap/compare/v0.4.0...v0.4.1) (2026-12-08)
 
 
