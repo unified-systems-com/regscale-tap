@@ -175,7 +175,7 @@ The records sent are one per `fedramp_20x_vdr__vdr_exposure` (a finding on one c
 | --- | --- |
 | `source` | The configuration's `source`. |
 | `external_id` | `vdr-exposure:` + the SHA-256 hex of the exposure's natural key as canonical JSON (sorted keys, no spaces). It never changes for an exposure, because Trust Center is idempotent on `(source, external_id)`. A digest, because the key can exceed ingest's 255 characters (a `source_key` alone may be 512); the key itself travels in `raw_payload.exposure`. |
-| `title` | The finding's `name`, else its `summary`, else its `external_id`, followed by ` [<owner> in <container>]` from the names of the exposure's owning program and container when the exposure has them. |
+| `title` | The finding's `name`, else its `summary`, else its `external_id`, followed by ` [<owner> in <container>]` from the names of the exposure's owning program and container when the exposure has them, or ` [<host>]` from the name of its owning host when a host owns it (`owner_kind` `host`, a finding on a VM with no container). |
 | `description` | The finding's `description`, when not empty. |
 | `severity` | From the highest `cvss_score` among the finding's `CONCERNS_COMPLIANCE_VULNERABILITY` vulnerabilities, in the CVSS v3.1 qualitative bands (FIRST.org: 9.0–10.0 `critical`, 7.0–8.9 `high`, 4.0–6.9 `medium`, 0.1–3.9 `low`, 0.0 `informational`). With no scored vulnerability, the configuration's `unscored_severity`, and `raw_payload.severity_basis` is `unscored`; otherwise it's `cvss`. |
 | `first_seen_at` | The finding's `first_detected_at`. A finding with none is not sent, and the run counts it as `unsendable` (see below). |
@@ -202,6 +202,7 @@ The records sent are one per `fedramp_20x_vdr__vdr_exposure` (a finding on one c
 | req-regscale-payload-4 | Unscored Severity From The Configuration, Visibly | Implemented | With `unscored_severity` `critical`, a finding with no scored vulnerability is sent `critical`; with `medium`, it's sent `medium`. Either way, `raw_payload.severity_basis` is `unscored`. | |
 | req-regscale-payload-5 | Unset Sent As The Worst Case, Backed Sent As It Is | Implemented | An exposure whose evaluation backs no factor gives a record with `likely_exploitable` and `internet_reachable` `true` and `factor_basis` saying `worst_case_unset`, and no `pain_rating`; a backed `false` is sent `false` with basis `backed`; a backed `pain` of `N3` is sent as `pain_rating` 3. | Trust Center stores an omitted factor as `false` (field box, 2026-11-29). |
 | req-regscale-payload-7 | Backed Values Only | In Development | On a grid, a factor set on an evaluation without backing is not sent, and the same factor backed by a registered method is. | Reads `fedramp_20x_vdr.evaluations.backed_factors`. |
+| req-regscale-payload-8 | A Host Owner Names Its Host | Implemented | Two exposures of one finding owned by two hosts (`OWNED_BY_HOST`) give two records with different `external_id`s, each titled with its own host's name. | fedramp_20x_vdr 0.5.3 (fedramp-20x-vdr-tap#68, SAV-1). |
 | req-regscale-payload-6 | No Invented First Seen | Implemented | A finding with no `first_detected_at` is not in the request and is counted as `unsendable`. | |
 
 ### Delivery
