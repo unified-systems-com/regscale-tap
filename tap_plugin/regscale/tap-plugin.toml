@@ -1,5 +1,5 @@
 manifest_version = "0"
-plugin_version = "0.4.1" # x-release-please-version
+plugin_version = "0.4.2" # x-release-please-version
 requires_tap = ">=0.7.1"  # fleet floor (tap#1760); first floored at 0.6.4 for the core run report (Q108/Q113): emit/run(ctx) and ctx.report
 slug = "regscale"
 name = "TAP RegScale"
