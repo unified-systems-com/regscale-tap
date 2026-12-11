@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.3](https://github.com/unified-systems-com/regscale-tap/compare/v0.4.2...v0.4.3) (2026-12-11)
+
+
+### Bug Fixes
+
+* accept computing_core 0.14.x; CI pins fedramp v0.5.7 and computing_core v0.14.1 ([10367ef](https://github.com/unified-systems-com/regscale-tap/commit/10367ef6cf85471d42c3949e34e5455067352ce4))
+* accept computing_core 0.14.x; CI pins fedramp v0.5.7 and computing_core v0.14.1 ([ca88fab](https://github.com/unified-systems-com/regscale-tap/commit/ca88fab4f1bf3ed5eeaf2fbb3db6ef8c4e450547))
+
 ## [0.4.2](https://github.com/unified-systems-com/regscale-tap/compare/v0.4.1...v0.4.2) (2026-12-10)
 
 
