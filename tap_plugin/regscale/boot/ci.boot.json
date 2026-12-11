@@ -5,7 +5,7 @@
     "secret_key": "environment",
     "note": "Development and CI: TAP_GRID_ID and SECRET_KEY come from the environment, and no initializer runs (tap#1731)."
   },
-  "description": "regscale CI record (req-boot-bootstrap-ci-record) — the stack this plugin's own tests run in, and the one claim per-plugin CI is allowed to make: that regscale is correct against the dependencies it DECLARES and nothing else. Install set is exactly the depends_on closure (compliance_core pinned at its released tag v0.9.4 and fedramp_20x_vdr at v0.5.3, the first releases with the found-on edge and owner_kind host, and computing_core at v0.13.1, which fedramp_20x_vdr depends on: its release on the TAP 0.7.1 floor (tap#1760)) plus regscale itself, pinned at its release tag (v0.1.0 from the first release, which release-please then advances); the consumer flips the self entry to editable so the CHECKOUT under test runs. Population is empty: the plugin ships no GRIFT. DELIBERATELY EXCLUDED: every other plugin, all credentials, all required_secrets, and any step that reaches the network — the plugin's tests run against a loopback fake Trust Center (req-regscale-fake). Reproduce CI exactly: spawn --from 'git+https://github.com/unified-systems-com/regscale-tap@<release tag>#ci' --dev-plugins regscale",
+  "description": "regscale CI record (req-boot-bootstrap-ci-record) — the stack this plugin's own tests run in, and the one claim per-plugin CI is allowed to make: that regscale is correct against the dependencies it DECLARES and nothing else. Install set is exactly the depends_on closure (compliance_core pinned at its released tag v0.9.4 and fedramp_20x_vdr at v0.5.7, its latest release and the first that accepts computing_core 0.14.x, and computing_core at v0.14.1, its latest release, which fedramp_20x_vdr depends on (tap#1760)) plus regscale itself, pinned at its release tag (v0.1.0 from the first release, which release-please then advances); the consumer flips the self entry to editable so the CHECKOUT under test runs. Population is empty: the plugin ships no GRIFT. DELIBERATELY EXCLUDED: every other plugin, all credentials, all required_secrets, and any step that reaches the network — the plugin's tests run against a loopback fake Trust Center (req-regscale-fake). Reproduce CI exactly: spawn --from 'git+https://github.com/unified-systems-com/regscale-tap@<release tag>#ci' --dev-plugins regscale",
   "install": {
     "plugins": [
       {
@@ -24,8 +24,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/computing-core-tap",
-          "rev": "v0.13.1",
-          "commit": "b41a1daeaa3899820e00a826546485ec2ddbe2cb"
+          "rev": "v0.14.1",
+          "commit": "74d24fa668de711309cdb2f9e9c5afeb94303397"
         }
       },
       {
@@ -34,8 +34,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/fedramp-20x-vdr-tap",
-          "rev": "v0.5.3",
-          "commit": "25d965d628115eb72243d2746a8d95f5308ac7fe"
+          "rev": "v0.5.7",
+          "commit": "7883f2b525f1cc898c818d840bb7a54203309136"
         }
       },
       {
