@@ -9,7 +9,7 @@ requires-python = ">=3.14"
 dynamic = ["version"]
 # requests is already a TAP core dependency (core ships no transport of its own; an emitter uses
 # what is on the instance, req-tap-cares-v0-emitter-16). Declared here because this plugin imports it.
-dependencies = ["compliance-core-tap>=0.9.4", "computing-core-tap>=0.13.1,<0.14", "fedramp-20x-vdr-tap>=0.5.3,<0.6", "requests>=2.34.2,<3"]
+dependencies = ["compliance-core-tap>=0.9.4", "computing-core-tap>=0.13.1,<0.15", "fedramp-20x-vdr-tap>=0.5.3,<0.6", "requests>=2.34.2,<3"]
 
 [project.entry-points."tap.plugins"]
 regscale = "tap_plugin.regscale.apps:RegscaleConfig"
