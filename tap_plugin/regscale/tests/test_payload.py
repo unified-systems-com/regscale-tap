@@ -76,6 +76,25 @@ def test_resolved_sent_remediated():  # req-regscale-remediation-1
     assert rec["status"] == "remediated" and "remediated_at" not in rec
 
 
+def test_withdrawn_sent_remediated_with_its_time_and_reason():  # req-regscale-remediation-3, George, Q56 option i
+    rec = build_records([finding(status="withdrawn", withdrawn_at="2026-12-10T08:00:00+00:00",
+                                 withdrawal_reason="target_not_returned")], **SETTINGS).records[0]
+    assert rec["status"] == "remediated" and "remediated_at" not in rec
+    assert rec["raw_payload"]["withdrawal"] == {"withdrawn_at": "2026-12-10T08:00:00+00:00", "reason": "target_not_returned"}
+
+
+def test_a_withdrawal_with_no_observed_time_sends_its_reason_and_a_null_time():  # req-regscale-remediation-3
+    rec = build_records([finding(status="withdrawn", withdrawal_reason="a producer's own reason")], **SETTINGS).records[0]
+    assert rec["status"] == "remediated"
+    assert rec["raw_payload"]["withdrawal"] == {"withdrawn_at": None, "reason": "a producer's own reason"}
+
+
+@pytest.mark.parametrize("status", ["open", "resolved"])
+def test_only_a_withdrawn_finding_carries_a_withdrawal(status):  # req-regscale-remediation-3
+    rec = build_records([finding(status=status)], **SETTINGS).records[0]
+    assert "withdrawal" not in rec["raw_payload"]
+
+
 def test_cve_ids_sorted_and_deduplicated():
     f = finding(vulnerabilities=({"vuln_id": "CVE-2026-2", "aliases": ["GHSA-x", "CVE-2026-1"]}, {"vuln_id": "CVE-2026-1"}))
     assert build_records([f], **SETTINGS).records[0]["cve_ids"] == ["CVE-2026-1", "CVE-2026-2"]

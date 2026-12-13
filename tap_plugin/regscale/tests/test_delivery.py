@@ -95,6 +95,30 @@ def test_create_then_unchanged_then_close(fake):  # req-regscale-fake-2..4, -rem
     assert len(fake.published) == 3  # each complete run published
 
 
+def test_open_then_withdrawn_is_sent_remediated_once_and_a_rerun_changes_nothing(fake):  # req-regscale-remediation-3, George, Q56 option i
+    """A finding sent open, then withdrawn, is sent remediated with its time and reason; the next run changes nothing."""
+    withdrawn = finding(1, status="withdrawn", withdrawn_at="2026-12-10T08:00:00+00:00", withdrawal_reason="ignored_at_source")
+    ext = exposure_external_id(finding(1).exposure_key)
+
+    run(fake, [finding(1)])
+    assert [f["status"] for f in fake.findings(7)] == ["open"]
+
+    second = run(fake, [withdrawn])
+    assert second.outcomes()[0][1]["counts"]["created"] == 0
+    sent = [e["record"] for e in fake.ingest_log if e["record"]["external_id"] == ext][-1]
+    assert sent["status"] == "remediated"
+    assert sent["raw_payload"]["withdrawal"] == {"withdrawn_at": "2026-12-10T08:00:00+00:00", "reason": "ignored_at_source"}
+    (stored,) = fake.findings(7)
+    assert stored["raw_payload"]["withdrawal"]["reason"] == "ignored_at_source"
+    updated_at = stored["updated_at"]
+
+    third = run(fake, [withdrawn])
+    assert third.outcomes()[0][1]["counts"]["created"] == 0
+    assert [e["record"] for e in fake.ingest_log if e["record"]["external_id"] == ext][-1] == sent  # the same record
+    (again,) = fake.findings(7)
+    assert again["updated_at"] == updated_at  # the fake moves updated_at only on a change: nothing new landed
+
+
 def test_recorded_before_sent_and_account_first(fake):  # -delivery-1, -credential-2
     ctx = run(fake, [finding(1)])
     kinds = [e[0] for e in ctx.events]

@@ -24,6 +24,9 @@ EXPOSURE_TYPE = "fedramp_20x_vdr__vdr_exposure"
 EXPOSURE_KEY_FIELDS: tuple[str, ...] = (
     "finding_source", "finding_source_key", "component_ref", "owner_kind", "owner_ref", "container_ref",
 )
+#: A finding that left the open set (compliance_core 0.9.6 `req-compliance-core-finding-status`).
+WITHDRAWN = "withdrawn"
+_CLOSED_STATUSES = frozenset({"resolved", WITHDRAWN})
 #: PAIN levels as Trust Center's `pain_rating` integer (N0..N5 -> 0..5).
 _PAIN_RATING = {f"N{i}": i for i in range(6)}
 
@@ -70,6 +73,10 @@ class Finding:
     exposure_status: str = "open"
     place: str = ""
     pain: str | None = None
+    #: The finding's `withdrawn_at` and `withdrawal_reason` as compliance_core stores them (0.9.7): when and why its
+    #: producer says it was withdrawn. Both None unless it is withdrawn; a withdrawn one may still have no time.
+    withdrawn_at: str | None = None
+    withdrawal_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -97,8 +104,9 @@ def build_record(finding: Finding, *, source: str, vdr_scheme: str, unscored_sev
         "title": _title(finding, external_id),
         "severity": severity,
         "first_seen_at": finding.first_detected_at,
-        # A resolved finding, or an exposure that stopped (the container gone), is remediated (req-regscale-remediation).
-        "status": "remediated" if finding.status == "resolved" or finding.exposure_status == "closed" else "open",
+        # A resolved or withdrawn finding, or an exposure that stopped (the container gone), is remediated, so it
+        # leaves Trust Center's open list (req-regscale-remediation; withdrawn: George, Q56 option i).
+        "status": "remediated" if finding.status in _CLOSED_STATUSES or finding.exposure_status == "closed" else "open",
         "detection_method": "scan",
         "detection_source": finding.source,
         "raw_payload": {
@@ -108,6 +116,10 @@ def build_record(finding: Finding, *, source: str, vdr_scheme: str, unscored_sev
             "exposure": {f: finding.exposure_key.get(f, "") for f in EXPOSURE_KEY_FIELDS},
         },
     }
+    if finding.status == WITHDRAWN:
+        # Why it closed, since Trust Center has no closed-but-not-remediated status: the producer's time and reason, as
+        # stored. A time nobody observed is sent as null, never replaced by another (req-regscale-remediation-3).
+        record["raw_payload"]["withdrawal"] = {"withdrawn_at": finding.withdrawn_at, "reason": finding.withdrawal_reason}
     if finding.description:
         record["description"] = finding.description
     # Trust Center stores an omitted factor as false (observed on the field box, 2026-11-29), the opposite of TAP's
@@ -166,7 +178,8 @@ _EXPOSED = (
     "MATCH " + _X + "-[:EXPOSES_COMPLIANCE_FINDING__fedramp_20x_vdr]->(f:compliance_core__compliance_finding) "
     "RETURN x.entity_id AS exposure_id, f.entity_id AS entity_id, f.data.source AS source, "
     "f.data.source_key AS source_key, f.data.name AS name, f.data.summary AS summary, "
-    "f.data.description AS description, f.data.status AS status, f.data.first_detected_at AS first_detected_at"
+    "f.data.description AS description, f.data.status AS status, f.data.first_detected_at AS first_detected_at, "
+    "f.data.withdrawn_at AS withdrawn_at, f.data.withdrawal_reason AS withdrawal_reason"
 )
 
 _CONTAINERS = "MATCH " + _X + "-[:RUNS_IN_CONTAINER__fedramp_20x_vdr]->(c) RETURN x.entity_id AS exposure_id, c.name AS name"
@@ -251,16 +264,18 @@ def read_grid(vdr_scheme: str, *, db_alias: str = "default") -> list[Finding]:
         if not all(key):
             continue  # a finding with no identity cannot be named on the wire
         factors = backed.get(exposure_id) or {}
+        status = finding.get("status") or "open"
+        finding_id = str(finding.get("entity_id") or "")
         place = " in ".join(p for p in (owners.get(exposure_id, ""), containers.get(exposure_id, "")) if p)
         out.append(
             Finding(
-                entity_id=str(finding.get("entity_id") or ""),
+                entity_id=finding_id,
                 source=key[0],
                 source_key=key[1],
                 name=finding.get("name") or "",
                 summary=finding.get("summary") or "",
                 description=finding.get("description") or "",
-                status=finding.get("status") or "open",
+                status=status,
                 first_detected_at=_wire_time(finding.get("first_detected_at")),
                 likely_exploitable=factors.get("likely_exploitable"),
                 internet_reachable=factors.get("internet_reachable"),
@@ -269,6 +284,8 @@ def read_grid(vdr_scheme: str, *, db_alias: str = "default") -> list[Finding]:
                 exposure_status=exposure.get("exposure_status") or "open",
                 place=place,
                 pain=factors.get("pain"),
+                withdrawn_at=_wire_time(finding.get("withdrawn_at")) if status == WITHDRAWN else None,
+                withdrawal_reason=finding.get("withdrawal_reason") if status == WITHDRAWN else None,
             )
         )
     return out
