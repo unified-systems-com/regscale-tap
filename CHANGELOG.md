@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.4.4](https://github.com/unified-systems-com/regscale-tap/compare/v0.4.3...v0.4.4) (2026-12-13)
+
+
+### Features
+
+* a withdrawn finding is sent remediated, with its withdrawal time and reason ([2c2ca68](https://github.com/unified-systems-com/regscale-tap/commit/2c2ca68f6a2134ac62bdf42c0879fd26649fbf16))
+* a withdrawn finding is sent remediated, with its withdrawal time and reason ([9d22228](https://github.com/unified-systems-com/regscale-tap/commit/9d222285c4655676ab24ba0c0b4ecdc07a98611d))
+
+
+### Bug Fixes
+
+* ci record pins compliance_core v0.9.7 ([082b6c9](https://github.com/unified-systems-com/regscale-tap/commit/082b6c90753956860abe2502187438644c495d15))
+
 ## [0.4.3](https://github.com/unified-systems-com/regscale-tap/compare/v0.4.2...v0.4.3) (2026-12-11)
 
 
