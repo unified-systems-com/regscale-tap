@@ -179,14 +179,14 @@ The records sent are one per `fedramp_20x_vdr__vdr_exposure` (a finding on one c
 | `description` | The finding's `description`, when not empty. |
 | `severity` | From the highest `cvss_score` among the finding's `CONCERNS_COMPLIANCE_VULNERABILITY` vulnerabilities, in the CVSS v3.1 qualitative bands (FIRST.org: 9.0–10.0 `critical`, 7.0–8.9 `high`, 4.0–6.9 `medium`, 0.1–3.9 `low`, 0.0 `informational`). With no scored vulnerability, the configuration's `unscored_severity`, and `raw_payload.severity_basis` is `unscored`; otherwise it's `cvss`. |
 | `first_seen_at` | The finding's `first_detected_at`. A finding with none is not sent, and the run counts it as `unsendable` (see below). |
-| `status` | `open` for an open exposure of an open finding; `remediated` when the exposure is `closed` or the finding resolved (`req-regscale-remediation`). |
+| `status` | `open` for an open exposure of an open finding; `remediated` when the exposure is `closed` or the finding is `resolved` or `withdrawn` (`req-regscale-remediation`). |
 | `likely_exploitable` | The evaluation's backed `likely_exploitable`; `true`, the worst case, when nothing backs it, because Trust Center stores an omitted value as `false`. |
 | `internet_reachable` | The evaluation's backed `internet_reachable`; `true` when nothing backs it, for the same reason. |
 | `pain_rating` | The evaluation's backed `pain` as an integer (`N0`..`N5` → 0..5), set by a method such as `stackarmor_vdr`. Omitted when nothing backs it, and Trust Center then reads N5. |
 | `cve_ids` | The `vuln_id` and the `aliases` of the finding's vulnerabilities that begin `CVE-`, sorted and de-duplicated. Omitted when there are none. |
 | `detection_method` | `scan`. |
 | `detection_source` | The finding's `source`. |
-| `raw_payload` | `{"tap_finding_id", "vdr_scheme", "severity_basis", "exposure", "factor_basis"}`: `exposure` holds the six key fields, and `factor_basis` says per factor whether the value was `backed` or `worst_case_unset`. |
+| `raw_payload` | `{"tap_finding_id", "vdr_scheme", "severity_basis", "exposure", "factor_basis"}`: `exposure` holds the six key fields, and `factor_basis` says per factor whether the value was `backed` or `worst_case_unset`. A withdrawn finding adds `withdrawal`: `{"withdrawn_at", "reason"}` (`req-regscale-remediation-3`). |
 
 **Unsendable findings.** Ingest requires `first_seen_at`, and TAP never invents it (`req-compliance-core-finding-detection`). A finding with no `first_detected_at` is left out of the request. The run records how many were left out as the count `unsendable` (`req-regscale-delivery`).
 
@@ -302,6 +302,8 @@ Status: `In Development`
 
 Trust Center's schema documents no way for ingest to close a finding. Ingest is idempotent on `(source, external_id)`, and its records are free-form objects. The status endpoint says: "Scanners own detection via re-ingest; this PATCH is for the human-driven statuses — triage (evaluating / remediating), risk acceptance, false positive, or a manual remediated" (*documented*). So v0 closes by re-ingest: an exposure that closed (the container stopped running it) or whose finding resolved is sent with `status` `remediated`. `remediated_at` is sent only when TAP knows when the finding was resolved, which it doesn't in v0, because `compliance_finding` carries no resolution time. So it's omitted, and Trust Center stamps its own.
 
+**A withdrawn finding is sent `remediated` too** (George, Q56 option i, 2026-12-12). compliance_core marks a finding `withdrawn` when it left the open set without a fix: its host retired, out of scope, ignored at the source. Trust Center's statuses have no closed-but-not-remediated value, and George's Q55a is that such a finding should close and drop off the open list. So it is sent `remediated`, and `raw_payload.withdrawal` says why: `withdrawn_at`, the finding's `withdrawn_at` as its producer stated it (compliance_core 0.9.7), and `reason`, its `withdrawal_reason` (an open vocabulary, sent as stored). A withdrawal whose time nobody observed is sent with `withdrawn_at` null; no other time stands in for it. `remediated_at` is not sent for it, because the finding was not remediated. Inside TAP the finding keeps its own `withdrawn` disposition (fedramp_20x_vdr `req-fedramp-20x-vdr-mapping-16`); this is only how Trust Center is told.
+
 If the field box shows that ingest doesn't honour `status`, closing moves to the status PATCH by a spec amendment, because the PATCH is a different, human-workflow endpoint with its own role needs. v0 doesn't build that fallback in advance.
 
 #### Implementation
@@ -319,6 +321,7 @@ The fake stores `status` and `remediated_at` from an ingest record but applies n
 | ACID | Title | Status | Description | Notes |
 | --- | --- | :---: | --- | --- |
 | req-regscale-remediation-1 | Resolved Sent Remediated | Implemented | A finding whose status moves from `open` to `resolved` between two runs, or an exposure that closes, is sent `remediated` in the second run, under the same `external_id`. | |
+| req-regscale-remediation-3 | Withdrawn Sent Remediated | Implemented | A finding sent `open` and then `withdrawn` is sent `remediated` under the same `external_id`, with `raw_payload.withdrawal` holding its `withdrawn_at` and `withdrawal_reason`; a withdrawn finding with no `withdrawn_at` is sent with the reason and a null time. A further run sends the same record, and the fake's `updated_at` does not move. An open or resolved finding carries no `withdrawal`. | George, Q56 option i (2026-12-12). Whether ingest honours `remediated` at all is still `-2`. |
 | req-regscale-remediation-2 | Observed On The Field Box | Proposed | `docs/field-box.md` records the date and the observed `status` after a remediated re-ingest. If ingest didn't close the finding, an issue proposes the PATCH amendment. | The one claim v0 can't prove in CI. |
 
 ### The Fake Trust Center

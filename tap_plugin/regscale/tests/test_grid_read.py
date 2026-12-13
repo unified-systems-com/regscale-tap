@@ -117,3 +117,63 @@ def test_a_host_owned_exposure_is_titled_with_its_host(monkeypatch):  # req-regs
     assert sorted(r["title"] for r in records) == ["CVE-2025-0001 openssl [vm-a]", "CVE-2025-0001 openssl [vm-b]"]
     assert len({r["external_id"] for r in records}) == 2
     assert {r["raw_payload"]["exposure"]["owner_kind"] for r in records} == {"host"}
+
+
+def test_a_withdrawn_finding_s_time_and_reason_are_read_and_an_open_one_s_are_not(monkeypatch):  # req-regscale-remediation-3
+    """The grid's datetime reaches the wire as ISO 8601; a finding that is not withdrawn carries neither value."""
+    import sys
+    import types
+
+    def exposure(xid, k):
+        return {"exposure_id": xid, "exposure_status": "open", "finding_source": "qualys", "finding_source_key": k,
+                "component_ref": "", "owner_kind": "none", "owner_ref": "", "container_ref": ""}
+
+    def found(xid, k, status, at, reason):
+        return {"exposure_id": xid, "entity_id": f"e-{k}", "source": "qualys", "source_key": k, "name": k, "summary": "",
+                "description": "", "status": status, "first_detected_at": "2026-11-01T00:00:00Z", "withdrawn_at": at,
+                "withdrawal_reason": reason}
+
+    at = dt.datetime(2026, 12, 10, 8, 0, tzinfo=dt.UTC)
+    answers = {
+        "EVALUATES_EXPOSURE": [exposure("x1", "k1"), exposure("x2", "k2")],
+        "EXPOSES_COMPLIANCE_FINDING": [found("x1", "k1", "withdrawn", at, "not_returned"),
+                                       found("x2", "k2", "open", at, "stale value")],
+        "RUNS_IN_CONTAINER": [], "OWNED_BY_PROGRAM": [], "OWNED_BY_HOST": [], "CONCERNS_COMPLIANCE_VULNERABILITY": [],
+    }
+    monkeypatch.setattr(payload, "_rows", lambda q: next(v for e, v in answers.items() if e in q))
+    fake = types.ModuleType("tap_plugin.fedramp_20x_vdr.evaluations")
+    fake.backed_factors = lambda ids, *, scheme, db_alias: {}
+    monkeypatch.setitem(sys.modules, "tap_plugin.fedramp_20x_vdr.evaluations", fake)
+    by_key = {f.source_key: f for f in read_grid("max")}
+    assert (by_key["k1"].withdrawn_at, by_key["k1"].withdrawal_reason) == ("2026-12-10T08:00:00+00:00", "not_returned")
+    assert (by_key["k2"].withdrawn_at, by_key["k2"].withdrawal_reason) == (None, None)
+    records = json.loads(json.dumps(build_records(list(by_key.values()), source="tap", vdr_scheme="max",
+                                                  unscored_severity="medium").records))
+    assert [r["status"] for r in records] == ["remediated", "open"]
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
+def test_a_withdrawn_finding_is_read_off_a_real_grid_and_sent_remediated():  # req-regscale-remediation-3, -payload-1
+    """On a real grid, the finding query reads `withdrawn_at` and `withdrawal_reason` (an empty grid never runs it)."""
+    from tap_plugin.fedramp_20x_vdr.tests.grid import evaluation, exposure, finding
+
+    from tap_grid.services import patch_node
+
+    sync.sync_auth()
+    reader = User.objects.create_user(username="regscale-withdrawn-reader", password="x")
+    reader.groups.add(Group.objects.get(name="tap_admin"))
+    found = finding("k1", source="qualys", first_detected_at="2026-11-01T00:00:00Z")
+    evaluation(exposure(found), "max")
+
+    def sent() -> dict:
+        with acting_as(reader):
+            (record,) = build_records(read_grid("max"), source="tap", vdr_scheme="max", unscored_severity="medium").records
+        return json.loads(json.dumps(record))
+
+    assert sent()["status"] == "open"
+    withdrawn = patch_node(found.pk, {"status": "withdrawn", "withdrawn_at": "2026-12-10T08:00:00Z",
+                                      "withdrawal_reason": "target_not_returned"})
+    assert withdrawn.success, withdrawn.errors
+    record = sent()
+    assert record["status"] == "remediated"
+    assert record["raw_payload"]["withdrawal"] == {"withdrawn_at": "2026-12-10T08:00:00+00:00", "reason": "target_not_returned"}
