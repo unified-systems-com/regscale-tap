@@ -24,8 +24,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/computing-core-tap",
-          "rev": "v0.14.1",
-          "commit": "74d24fa668de711309cdb2f9e9c5afeb94303397"
+          "rev": "v0.16.2",
+          "commit": "a9d9b41d05b62c07b66d703d40b883d534a004de"
         }
       },
       {
@@ -34,8 +34,8 @@
         "source": {
           "type": "git",
           "url": "https://github.com/unified-systems-com/fedramp-20x-vdr-tap",
-          "rev": "v0.5.7",
-          "commit": "7883f2b525f1cc898c818d840bb7a54203309136"
+          "rev": "v0.5.14",
+          "commit": "9cf7148f11921650e7f52ccfd748ce3924391360"
         }
       },
       {
