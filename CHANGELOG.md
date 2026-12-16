@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.5](https://github.com/unified-systems-com/regscale-tap/compare/v0.4.4...v0.4.5) (2026-12-16)
+
+
+### Bug Fixes
+
+* accept computing_core 0.16 and fedramp_20x_vdr 0.5.14, on tap v0.8.0 ([b8af111](https://github.com/unified-systems-com/regscale-tap/commit/b8af11130945a689982eeaee80b8b430e28a9ad3))
+* accept computing_core 0.16 and fedramp_20x_vdr 0.5.14, on tap v0.8.0 ([57ee4f4](https://github.com/unified-systems-com/regscale-tap/commit/57ee4f4f4f4512f84cb9adfca666578ad3305265))
+
 ## [0.4.4](https://github.com/unified-systems-com/regscale-tap/compare/v0.4.3...v0.4.4) (2026-12-13)
 
 
