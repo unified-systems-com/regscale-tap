@@ -30,6 +30,6 @@ jobs:
     # runs `makemigrations --check` over the plugin's models. Renovate does not track this pin: move it on purpose.
     # The release-sbom and nightly callers are pinned to the same commit, whose release workflow runs the
     # compatibility-floor gate (python -m tap.compat_floor) on the built wheel.
-    uses: unified-systems-com/tap/.github/workflows/plugin-ci.yml@a2ed6c6a1fb2dd623dc4b9db98be9eb0a1095b67 # v0.8.0
+    uses: unified-systems-com/tap/.github/workflows/plugin-ci.yml@8cfafca94e018b6ec087529a362686b843ffa5b8 # v0.8.0
     with:
       plugin_slug: regscale
