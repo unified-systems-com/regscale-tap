@@ -1,10 +1,10 @@
 """Exposure to Trust Center ingest record (req-regscale-payload).
 
-One record per `fedramp_20x_vdr__vdr_exposure` evaluated under the configured scheme: a finding on one component in
+One record per `fedramp_20x_vdr__vdr_exposure`, evaluated under the configured scheme or not (Q200b): a finding on one component in
 one container under one owner, or, for a source exposure (fedramp_20x_vdr 0.5.16), one vulnerability on every binary of
 one source package on one runner, whose record is derived from all its findings (its members). `build_record` is a pure function of what the run read, so the mapping is tested
 without a grid. `read_grid` is the one place the grid is read, when the run starts: one-hop Gryphon queries joined
-here, and the evaluation's backed factors from `fedramp_20x_vdr` (never its raw fields, `req-fedramp-20x-vdr-effective-7`).
+here, and the backed factors from `fedramp_20x_vdr` (never raw fields, `req-fedramp-20x-vdr-effective-7`).
 """
 
 from __future__ import annotations
@@ -204,13 +204,13 @@ def build_record(finding: Finding, *, source: str, vdr_scheme: str, unscored_sev
     if rep.description:
         record["description"] = rep.description
     # Trust Center stores an omitted factor as false (observed on the field box, 2026-11-29), the opposite of TAP's
-    # worst-case reading of an unset one. So a factor nothing backs is sent as the worst case, true, and the record
-    # says so; a backed value is sent as it is (req-regscale-payload-5).
+    # worst-case reading of an unset one. So a factor no analysis record covers is sent as the worst case, true, and
+    # the record says so; a record's value is sent as it is (req-regscale-payload-5).
     basis: dict[str, str] = {}
     for factor in ("likely_exploitable", "internet_reachable"):
         value = getattr(finding, factor)
         record[factor] = True if value is None else value
-        basis[factor] = "worst_case_unset" if value is None else "backed"
+        basis[factor] = "worst_case_unset" if value is None else "record"
     record["raw_payload"]["factor_basis"] = basis
     if finding.pain in _PAIN_RATING:
         record["pain_rating"] = _PAIN_RATING[finding.pain]  # a method's backed PAIN; unset stays unset (Trust Center: N5)
@@ -248,9 +248,9 @@ _SCHEME = re.compile(r"[a-z0-9_.-]{1,64}")
 
 _X = "(x:fedramp_20x_vdr__vdr_exposure)"
 
-_EVALUATED = (
-    "MATCH (e:fedramp_20x_vdr__vdr_evaluation)-[:EVALUATES_EXPOSURE__fedramp_20x_vdr]->" + _X + " "
-    'WHERE e.data.scheme = "{scheme}" '
+#: Every exposure, evaluated or not (George, Q200b): the exposures are the roster, as in fedramp_20x_vdr's Searches.
+_EXPOSURES = (
+    "MATCH " + _X + " "
     "RETURN x.entity_id AS exposure_id, x.data.status AS exposure_status, "
     + ", ".join(f"x.data.{f} AS {f}" for f in EXPOSURE_KEY_FIELDS)
 )
@@ -331,12 +331,14 @@ def _rows(query: str) -> list[dict[str, Any]]:
 
 
 def read_grid(vdr_scheme: str, *, db_alias: str = "default") -> list[Finding]:
-    """Every exposure with an evaluation under `vdr_scheme`, open and closed, with its findings and their vulnerabilities.
+    """Every exposure, open and closed, evaluated under `vdr_scheme` or not (George, Q200b), with its findings and their
+    vulnerabilities.
 
-    `vdr_scheme` is validated by the configuration schema to `[a-z0-9_.-]{1,64}`. It goes inside the query's
-    string literal, so the read checks the same pattern itself rather than trust that validation ran. The factors
-    sent are the evaluation's backed values (`fedramp_20x_vdr.evaluations.backed_factors`): a value nothing backs is
-    sent as unset, which Trust Center reads as the worst case, the same as TAP's own Searches.
+    `vdr_scheme` is validated by the configuration schema to `[a-z0-9_.-]{1,64}`, and the read checks the same pattern
+    itself rather than trust that validation ran. The factors sent are `fedramp_20x_vdr.evaluations.backed_factors`
+    under the scheme: the two flags are the analysis resolutions and `pain` the scheme's method-backed level. A value
+    nothing backs is sent as unset, which the record turns into the worst case, the same as TAP's own Searches; an
+    exposure the scheme has not evaluated is therefore sent at the worst case.
     """
     if not _SCHEME.fullmatch(vdr_scheme):
         raise ValueError(f"vdr_scheme {vdr_scheme!r} is not [a-z0-9_.-]{{1,64}}")
@@ -345,24 +347,24 @@ def read_grid(vdr_scheme: str, *, db_alias: str = "default") -> list[Finding]:
     vulns: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for row in _rows(_VULNERABILITIES):
         vulns.setdefault((row.get("source") or "", row.get("source_key") or ""), []).append(row)
-    evaluated = {str(row["exposure_id"]): row for row in _rows(_EVALUATED.format(scheme=vdr_scheme)) if row.get("exposure_id")}
-    if not evaluated:
+    exposures = {str(row["exposure_id"]): row for row in _rows(_EXPOSURES) if row.get("exposure_id")}
+    if not exposures:
         return []
     # Every finding of an exposure, never one of them: a source exposure has an edge to each binary's finding
     # (fedramp_20x_vdr 0.5.16), and its record is derived from them all (req-regscale-payload-9).
     found_of: dict[str, list[dict[str, Any]]] = {}
     for row in _rows(_EXPOSED):
-        if str(row.get("exposure_id")) in evaluated:
+        if str(row.get("exposure_id")) in exposures:
             found_of.setdefault(str(row["exposure_id"]), []).append(row)
     containers = {str(row["exposure_id"]): row.get("name") or "" for row in _rows(_CONTAINERS)}
     owners = {str(row["exposure_id"]): row.get("name") or "" for row in _rows(_OWNERS)}
     # An exposure has one owner, so a host owner and a program owner never name the same exposure.
     owners.update({str(row["exposure_id"]): row.get("name") or "" for row in _rows(_HOST_OWNERS)})
-    backed = backed_factors(sorted(evaluated), scheme=vdr_scheme, db_alias=db_alias)
+    backed = backed_factors(sorted(exposures), scheme=vdr_scheme, db_alias=db_alias)
 
     out: list[Finding] = []
-    for exposure_id in sorted(evaluated):
-        exposure = evaluated[exposure_id]
+    for exposure_id in sorted(exposures):
+        exposure = exposures[exposure_id]
         if not found_of.get(exposure_id):
             continue  # an exposure with no finding edge names nothing that can be sent
         if not (exposure.get("finding_source") and exposure.get("finding_source_key")):

@@ -62,7 +62,7 @@ class TrustCenterVdrEmitter(EmitterBase):
             },
             "vdr_scheme": {
                 "type": "string", "pattern": "^[a-z0-9_.-]{1,64}$", "title": "VDR evaluation scheme",
-                "description": "The fedramp_20x_vdr scheme whose evaluations select and describe the findings, e.g. max.",
+                "description": "The fedramp_20x_vdr scheme whose method-backed PAIN the records carry, e.g. stackarmor. Every exposure is sent, evaluated or not.",
             },
             "publish_report": {
                 "type": "boolean", "title": "Publish the Vulnerability Detail Report",
@@ -127,7 +127,7 @@ class TrustCenterVdrEmitter(EmitterBase):
             ctx.report.warn(
                 _SITE_NOTHING_SELECTED,
                 "NOTHING_SELECTED",
-                f"No finding has an evaluation under scheme {settings['vdr_scheme']}; nothing was sent.",
+                "The grid holds no exposure with a finding; nothing was sent.",
                 message_data={"vdr_scheme": settings["vdr_scheme"]},
             )
         ctx.report.scope_done(destination, status, reason=reason, message=str(stopped) if stopped else "")
