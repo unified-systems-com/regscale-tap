@@ -143,7 +143,7 @@ def test_all_unsendable_concludes_failed(monkeypatch, fake):  # req-regscale-rep
     _, sealed = emit(monkeypatch, fake, [finding(i, first_detected_at=None) for i in range(3)])
     assert (sealed.status, sealed.conclusion) == ("complete", "failed")
     assert codes(sealed, "error") == ["ALL_FINDINGS_UNSENDABLE"]
-    assert "3 findings under scheme max" in sealed.report["scopes"][0]["message"]
+    assert "3 findings under scheme stackarmor" in sealed.report["scopes"][0]["message"]
 
 
 def test_all_unsendable_in_a_dry_run_still_concludes_failed(monkeypatch, fake):  # req-regscale-report-3
