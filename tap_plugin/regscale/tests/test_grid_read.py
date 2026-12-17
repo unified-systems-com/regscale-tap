@@ -152,6 +152,49 @@ def test_a_withdrawn_finding_s_time_and_reason_are_read_and_an_open_one_s_are_no
     assert [r["status"] for r in records] == ["remediated", "open"]
 
 
+
+@pytest.mark.parametrize("last", ["open", "resolved"])
+def test_every_finding_of_a_source_exposure_is_read(monkeypatch, last):  # req-regscale-payload-9, -10
+    """Two binaries' findings on one source exposure: the record is open whichever the grid returns last."""
+    import sys
+    import types
+
+    key = {"finding_source": "qualys", "finding_source_key": "CVE-2099-0010", "component_ref": "stream", "owner_kind": "host",
+           "owner_ref": "h1", "container_ref": ""}
+
+    def found(fid, status, seen):
+        return {"exposure_id": "x1", "entity_id": fid, "source": "qualys", "source_key": f"k-{fid}", "name": f"widget {fid}",
+                "summary": "", "description": "", "status": status, "first_detected_at": seen}
+
+    rows = {"open": found("e-open", "open", dt.datetime(2026, 11, 2, tzinfo=dt.UTC)),
+            "resolved": found("e-fixed", "resolved", dt.datetime(2026, 11, 1, tzinfo=dt.UTC))}
+    first = "resolved" if last == "open" else "open"
+    answers = {
+        "EVALUATES_EXPOSURE": [{"exposure_id": "x1", "exposure_status": "open", **key}],
+        "EXPOSES_COMPLIANCE_FINDING": [rows[first], rows[last]],
+        "RUNS_IN_CONTAINER": [], "OWNED_BY_PROGRAM": [], "OWNED_BY_HOST": [{"exposure_id": "x1", "name": "vm-a"}],
+        "CONCERNS_COMPLIANCE_VULNERABILITY": [
+            {"source": "qualys", "source_key": "k-e-open", "vuln_id": "CVE-2099-0010", "aliases": [], "cvss_score": "9.8"},
+            {"source": "qualys", "source_key": "k-e-fixed", "vuln_id": "CVE-2099-0010", "aliases": [], "cvss_score": "5.0"},
+        ],
+    }
+    monkeypatch.setattr(payload, "_rows", lambda q: next(v for e, v in answers.items() if e in q))
+    fake = types.ModuleType("tap_plugin.fedramp_20x_vdr.evaluations")
+    fake.backed_factors = lambda ids, *, scheme, db_alias: {}
+    monkeypatch.setitem(sys.modules, "tap_plugin.fedramp_20x_vdr.evaluations", fake)
+    (record,) = json.loads(json.dumps(build_records(read_grid("max"), source="tap", vdr_scheme="max",
+                                                    unscored_severity="medium").records))
+    assert record["status"] == "open"
+    assert record["external_id"] == payload.exposure_external_id(key)
+    assert record["first_seen_at"] == "2026-11-01T00:00:00+00:00" and record["severity"] == "critical"
+    assert record["title"] == "widget e-fixed [vm-a]"
+    assert record["raw_payload"]["tap_finding_ids"] == ["e-fixed", "e-open"]
+
+    rows["open"]["status"] = "resolved"
+    (closed,) = build_records(read_grid("max"), source="tap", vdr_scheme="max", unscored_severity="medium").records
+    assert closed["status"] == "remediated" and closed["external_id"] == record["external_id"]
+
+
 @pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
 def test_a_withdrawn_finding_is_read_off_a_real_grid_and_sent_remediated():  # req-regscale-remediation-3, -payload-1
     """On a real grid, the finding query reads `withdrawn_at` and `withdrawal_reason` (an empty grid never runs it)."""

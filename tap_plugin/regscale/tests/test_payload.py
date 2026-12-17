@@ -136,3 +136,109 @@ def test_read_grid_refuses_a_scheme_outside_the_pattern(scheme):  # req-regscale
 
     with pytest.raises(ValueError, match="is not"):
         read_grid(scheme)
+
+
+# --- A source exposure: one record for all its findings (fedramp_20x_vdr 0.5.16; George, Q205a) -----------------------
+
+
+def source_exposure(*members, **kw):
+    """An exposure keyed on a source package's stream with one finding per binary, as read_grid hands it over."""
+    exposure_key = key(source="qualys", source_key="CVE-2099-0010", owner_kind="host", owner_ref="h1")
+    rep = min(members, key=lambda m: (m.first_detected_at is None, m.first_detected_at or "", m.entity_id))
+    return finding(**{**rep.__dict__, "exposure_key": exposure_key, "members": tuple(members), **kw})
+
+
+def member(fid, status="open", detected="2026-11-01T00:00:00Z", **kw):
+    return finding(entity_id=fid, source_key=f"QID-{fid}", name=f"widget {fid}", status=status, first_detected_at=detected, **kw)
+
+
+SOURCE_ID = exposure_external_id(key(source="qualys", source_key="CVE-2099-0010", owner_kind="host", owner_ref="h1"))
+
+
+@pytest.mark.parametrize("order", [("a", "b"), ("b", "a")])
+def test_a_source_exposure_with_one_member_open_is_sent_open(order):  # req-regscale-payload-9
+    members = {"a": member("a", "open"), "b": member("b", "resolved")}
+    rec = build_records([source_exposure(*(members[o] for o in order))], **SETTINGS).records[0]
+    assert rec["status"] == "open"
+    assert rec["external_id"] == SOURCE_ID
+    assert "withdrawal" not in rec["raw_payload"]
+
+
+@pytest.mark.parametrize("statuses", [("resolved", "resolved"), ("resolved", "withdrawn")])
+def test_a_source_exposure_with_every_member_closed_is_sent_remediated(statuses):  # req-regscale-payload-9, remediation-4
+    rec = build_records([source_exposure(member("a", statuses[0]), member("b", statuses[1]))], **SETTINGS).records[0]
+    assert rec["status"] == "remediated" and rec["external_id"] == SOURCE_ID
+    assert "withdrawal" not in rec["raw_payload"]  # one binary was fixed: remediated, not withdrawn
+
+
+def test_a_closed_source_exposure_is_remediated_with_a_member_open():  # req-regscale-remediation-1
+    rec = build_records([source_exposure(member("a"), member("b"), exposure_status="closed")], **SETTINGS).records[0]
+    assert rec["status"] == "remediated"
+
+
+def test_a_one_finding_exposure_is_unchanged():  # req-regscale-payload-9: no member list, the record as before
+    rec = build_records([finding(vulnerabilities=({"vuln_id": "CVE-2026-1", "cvss_score": 7.5},))], **SETTINGS).records[0]
+    assert rec == {
+        "source": "tap", "external_id": ID1, "title": "Open SSH", "severity": "high",
+        "first_seen_at": "2026-11-01T00:00:00Z", "status": "open", "detection_method": "scan", "detection_source": "qualys",
+        "raw_payload": {"tap_finding_id": "f-1", "vdr_scheme": "max", "severity_basis": "cvss", "exposure": key(),
+                        "factor_basis": {"likely_exploitable": "worst_case_unset", "internet_reachable": "worst_case_unset"}},
+        "likely_exploitable": True, "internet_reachable": True, "cve_ids": ["CVE-2026-1"],
+    }
+
+
+def test_a_source_exposure_s_fields_come_from_every_member():  # req-regscale-payload-10
+    early = member("b", detected="2026-10-01T00:00:00+00:00", description="first seen",
+                   vulnerabilities=({"vuln_id": "CVE-2099-0010", "cvss_score": 5.0},))
+    late = member("a", detected="2026-11-01T00:00:00Z",
+                  vulnerabilities=({"vuln_id": "CVE-2099-0010", "aliases": ["CVE-2099-0011"], "cvss_score": 9.1},))
+    rec = build_records([source_exposure(late, early)], **SETTINGS).records[0]
+    assert rec["first_seen_at"] == "2026-10-01T00:00:00+00:00"
+    assert rec["severity"] == "critical" and rec["raw_payload"]["severity_basis"] == "cvss"
+    assert rec["cve_ids"] == ["CVE-2099-0010", "CVE-2099-0011"]
+    assert rec["title"] == "widget b" and rec["description"] == "first seen"
+    assert rec["raw_payload"]["tap_finding_id"] == "b"
+    assert rec["raw_payload"]["tap_finding_ids"] == ["a", "b"]
+
+
+def test_earliest_detection_compares_instants_not_strings():  # req-regscale-payload-10: Z and +00:00 forms mix
+    a = member("a", detected="2026-11-01T09:00:00+09:00")  # 00:00Z, earlier than b
+    b = member("b", detected="2026-11-01T01:00:00Z")
+    assert build_records([source_exposure(a, b)], **SETTINGS).records[0]["first_seen_at"] == "2026-11-01T09:00:00+09:00"
+
+
+def test_a_member_with_no_first_seen_does_not_make_the_exposure_unsendable():  # req-regscale-payload-6, -10
+    out = build_records([source_exposure(member("a", detected=None), member("b"))], **SETTINGS)
+    assert out.unsendable == 0 and out.records[0]["first_seen_at"] == "2026-11-01T00:00:00Z"
+    assert out.records[0]["raw_payload"]["tap_finding_id"] == "b"
+    none = build_records([source_exposure(member("a", detected=None), member("b", detected=None))], **SETTINGS)
+    assert none.records == [] and none.unsendable == 1
+
+
+def test_an_unscored_source_exposure_needs_every_member_unscored():  # req-regscale-payload-4, -10
+    scored = member("b", vulnerabilities=({"vuln_id": "CVE-2099-0010", "cvss_score": 4.2},))
+    rec = build_records([source_exposure(member("a"), scored)], **SETTINGS).records[0]
+    assert rec["severity"] == "medium" and rec["raw_payload"]["severity_basis"] == "cvss"
+
+
+def withdrawn(fid, at, reason):
+    return member(fid, "withdrawn", withdrawn_at=at, withdrawal_reason=reason)
+
+
+def test_every_member_withdrawn_carries_the_last_withdrawal():  # req-regscale-remediation-4
+    rec = build_records([source_exposure(withdrawn("a", "2026-12-11T00:00:00Z", "later"),
+                                         withdrawn("b", "2026-12-10T00:00:00Z", "earlier"))], **SETTINGS).records[0]
+    assert rec["status"] == "remediated"
+    assert rec["raw_payload"]["withdrawal"] == {"withdrawn_at": "2026-12-11T00:00:00Z", "reason": "later"}
+
+
+@pytest.mark.parametrize(("reasons", "sent"), [(("same", "same"), "same"), (("one", "other"), None)])
+def test_an_unknown_withdrawal_time_sends_null_and_only_a_shared_reason(reasons, sent):  # req-regscale-remediation-4
+    rec = build_records([source_exposure(withdrawn("a", None, reasons[0]),
+                                         withdrawn("b", "2026-12-10T00:00:00Z", reasons[1]))], **SETTINGS).records[0]
+    assert rec["raw_payload"]["withdrawal"] == {"withdrawn_at": None, "reason": sent}
+
+
+def test_one_member_withdrawn_and_one_open_is_open_with_no_withdrawal():  # req-regscale-remediation-4
+    rec = build_records([source_exposure(withdrawn("a", "2026-12-10T00:00:00Z", "gone"), member("b"))], **SETTINGS).records[0]
+    assert rec["status"] == "open" and "withdrawal" not in rec["raw_payload"]
