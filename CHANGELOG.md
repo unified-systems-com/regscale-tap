@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.6](https://github.com/unified-systems-com/regscale-tap/compare/v0.4.5...v0.4.6) (2026-12-17)
+
+
+### Bug Fixes
+
+* send a source exposure open while any of its findings is open ([3a43701](https://github.com/unified-systems-com/regscale-tap/commit/3a437019263c372e66f3e8424de0875f513c1890))
+* send a source exposure open while any of its findings is open ([edf2641](https://github.com/unified-systems-com/regscale-tap/commit/edf2641b30a7ec234512202bc1b6636c35b93ed9))
+
 ## [0.4.5](https://github.com/unified-systems-com/regscale-tap/compare/v0.4.4...v0.4.5) (2026-12-16)
 
 
