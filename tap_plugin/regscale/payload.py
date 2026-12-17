@@ -1,7 +1,8 @@
 """Exposure to Trust Center ingest record (req-regscale-payload).
 
 One record per `fedramp_20x_vdr__vdr_exposure` evaluated under the configured scheme: a finding on one component in
-one container under one owner. `build_record` is a pure function of what the run read, so the mapping is tested
+one container under one owner, or, for a source exposure (fedramp_20x_vdr 0.5.16), one vulnerability on every binary of
+one source package on one runner, whose record is derived from all its findings (its members). `build_record` is a pure function of what the run read, so the mapping is tested
 without a grid. `read_grid` is the one place the grid is read, when the run starts: one-hop Gryphon queries joined
 here, and the evaluation's backed factors from `fedramp_20x_vdr` (never its raw fields, `req-fedramp-20x-vdr-effective-7`).
 """
@@ -13,7 +14,7 @@ import hashlib
 import json
 import re
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 FINDING_TYPE = "compliance_core__compliance_finding"
@@ -77,6 +78,81 @@ class Finding:
     #: producer says it was withdrawn. Both None unless it is withdrawn; a withdrawn one may still have no time.
     withdrawn_at: str | None = None
     withdrawal_reason: str | None = None
+    #: Every finding the exposure has an `EXPOSES_COMPLIANCE_FINDING` edge to, each read as its own `Finding` (whose
+    #: exposure fields are unused), when there is more than one: a source exposure (req-regscale-payload-9). Empty means
+    #: the exposure has one finding, this one. With members, this Finding's own finding fields are the representative's.
+    members: tuple[Finding, ...] = ()
+
+
+@dataclass(frozen=True)
+class Merged:
+    """The per-finding values of one exposure's record, derived from all its members (req-regscale-payload-9, -10)."""
+
+    representative: Finding
+    is_open: bool
+    first_detected_at: str | None
+    vulnerabilities: tuple[dict[str, Any], ...]
+    finding_ids: tuple[str, ...]
+    #: `{"withdrawn_at", "reason"}` when every member is withdrawn, else None (req-regscale-remediation-3, -4).
+    withdrawal: dict[str, str | None] | None
+
+
+def _instant(value: str) -> _dt.datetime:
+    """An ISO 8601 time as an aware datetime, so `Z` and `+00:00` forms compare as instants, not as strings."""
+    at = _dt.datetime.fromisoformat(value)
+    return at if at.tzinfo is not None else at.replace(tzinfo=_dt.UTC)
+
+
+def representative(members: tuple[Finding, ...]) -> Finding:
+    """The member that speaks for the record's text: detected earliest, a member with no time after any with one,
+    ties to the lower entity id; a member with no identity only when no member has one."""
+    if len(members) == 1:
+        return members[0]
+    return min(
+        members,
+        key=lambda m: (
+            not (m.source and m.source_key),
+            m.first_detected_at is None,
+            _instant(m.first_detected_at) if m.first_detected_at else _dt.datetime.min.replace(tzinfo=_dt.UTC),
+            m.entity_id,
+        ),
+    )
+
+
+def merge(finding: Finding) -> Merged:
+    """Every per-finding value the record carries, from every member, each by its conservative rule (spec
+    req-regscale-payload, "A source exposure is one record for all its findings"). One member gives that member's own."""
+    members = finding.members or (finding,)
+    if len(members) == 1:
+        # One finding: its own values, exactly as before source exposures (no time is parsed, so none can fail to).
+        (only,) = members
+        return Merged(
+            representative=only,
+            is_open=finding.exposure_status != "closed" and only.status not in _CLOSED_STATUSES,
+            first_detected_at=only.first_detected_at or None,
+            vulnerabilities=only.vulnerabilities,
+            finding_ids=(only.entity_id,),
+            withdrawal={"withdrawn_at": only.withdrawn_at, "reason": only.withdrawal_reason} if only.status == WITHDRAWN else None,
+        )
+    rep = representative(members)
+    detected = [m.first_detected_at for m in members if m.first_detected_at]
+    withdrawal: dict[str, str | None] | None = None
+    if all(m.status == WITHDRAWN for m in members):
+        times = [m.withdrawn_at for m in members]
+        if all(times):
+            last = max(members, key=lambda m: (_instant(m.withdrawn_at or ""), m.entity_id))
+            withdrawal = {"withdrawn_at": last.withdrawn_at, "reason": last.withdrawal_reason}
+        else:
+            reasons = {m.withdrawal_reason for m in members}
+            withdrawal = {"withdrawn_at": None, "reason": reasons.pop() if len(reasons) == 1 else None}
+    return Merged(
+        representative=rep,
+        is_open=finding.exposure_status != "closed" and any(m.status not in _CLOSED_STATUSES for m in members),
+        first_detected_at=min(detected, key=_instant) if detected else None,
+        vulnerabilities=tuple(v for m in members for v in m.vulnerabilities),
+        finding_ids=tuple(sorted(m.entity_id for m in members)),
+        withdrawal=withdrawal,
+    )
 
 
 @dataclass(frozen=True)
@@ -90,10 +166,12 @@ class Records:
 
 def build_record(finding: Finding, *, source: str, vdr_scheme: str, unscored_severity: str) -> dict[str, Any] | None:
     """The ingest record for one exposure, or None when it cannot be sent (no first-seen time)."""
-    if not finding.first_detected_at:
+    merged = merge(finding)
+    if not merged.first_detected_at:
         return None  # ingest requires first_seen_at, and TAP never invents it (req-regscale-payload-6)
+    rep = merged.representative
     external_id = exposure_external_id(finding.exposure_key)
-    scores = [float(v["cvss_score"]) for v in finding.vulnerabilities if v.get("cvss_score") is not None]
+    scores = [float(v["cvss_score"]) for v in merged.vulnerabilities if v.get("cvss_score") is not None]
     if scores:
         severity, basis = severity_for_score(max(scores)), "cvss"
     else:
@@ -101,27 +179,30 @@ def build_record(finding: Finding, *, source: str, vdr_scheme: str, unscored_sev
     record: dict[str, Any] = {
         "source": source,
         "external_id": external_id,
-        "title": _title(finding, external_id),
+        "title": _title(rep, finding.place, external_id),
         "severity": severity,
-        "first_seen_at": finding.first_detected_at,
-        # A resolved or withdrawn finding, or an exposure that stopped (the container gone), is remediated, so it
-        # leaves Trust Center's open list (req-regscale-remediation; withdrawn: George, Q56 option i).
-        "status": "remediated" if finding.status in _CLOSED_STATUSES or finding.exposure_status == "closed" else "open",
+        "first_seen_at": merged.first_detected_at,
+        # An exposure whose findings are all resolved or withdrawn, or that stopped (the container gone), is remediated,
+        # so it leaves Trust Center's open list; one open member keeps it open (req-regscale-remediation, -payload-9;
+        # withdrawn: George, Q56 option i).
+        "status": "open" if merged.is_open else "remediated",
         "detection_method": "scan",
-        "detection_source": finding.source,
+        "detection_source": rep.source,
         "raw_payload": {
-            "tap_finding_id": finding.entity_id,
+            "tap_finding_id": rep.entity_id,
             "vdr_scheme": vdr_scheme,
             "severity_basis": basis,
             "exposure": {f: finding.exposure_key.get(f, "") for f in EXPOSURE_KEY_FIELDS},
         },
     }
-    if finding.status == WITHDRAWN:
+    if len(merged.finding_ids) > 1:
+        record["raw_payload"]["tap_finding_ids"] = list(merged.finding_ids)  # a source exposure names every member
+    if merged.withdrawal is not None:
         # Why it closed, since Trust Center has no closed-but-not-remediated status: the producer's time and reason, as
-        # stored. A time nobody observed is sent as null, never replaced by another (req-regscale-remediation-3).
-        record["raw_payload"]["withdrawal"] = {"withdrawn_at": finding.withdrawn_at, "reason": finding.withdrawal_reason}
-    if finding.description:
-        record["description"] = finding.description
+        # stored. A time nobody observed is sent as null, never replaced by another (req-regscale-remediation-3, -4).
+        record["raw_payload"]["withdrawal"] = merged.withdrawal
+    if rep.description:
+        record["description"] = rep.description
     # Trust Center stores an omitted factor as false (observed on the field box, 2026-11-29), the opposite of TAP's
     # worst-case reading of an unset one. So a factor nothing backs is sent as the worst case, true, and the record
     # says so; a backed value is sent as it is (req-regscale-payload-5).
@@ -134,7 +215,7 @@ def build_record(finding: Finding, *, source: str, vdr_scheme: str, unscored_sev
     if finding.pain in _PAIN_RATING:
         record["pain_rating"] = _PAIN_RATING[finding.pain]  # a method's backed PAIN; unset stays unset (Trust Center: N5)
     cves: set[str] = set()
-    for vuln in finding.vulnerabilities:
+    for vuln in merged.vulnerabilities:
         for ident in [vuln.get("vuln_id"), *(vuln.get("aliases") or [])]:
             if isinstance(ident, str) and ident.startswith("CVE-"):
                 cves.add(ident)
@@ -143,10 +224,10 @@ def build_record(finding: Finding, *, source: str, vdr_scheme: str, unscored_sev
     return record
 
 
-def _title(finding: Finding, external_id: str) -> str:
+def _title(finding: Finding, place: str, external_id: str) -> str:
     """The finding's name (else summary, else the id), with where this exposure runs when that is known."""
     base = finding.name or finding.summary or external_id
-    return f"{base} [{finding.place}]" if finding.place else base
+    return f"{base} [{place}]" if place else base
 
 
 def build_records(findings: list[Finding], *, source: str, vdr_scheme: str, unscored_severity: str) -> Records:
@@ -212,6 +293,27 @@ def _wire_time(value: Any) -> str | None:
     return str(value)
 
 
+def _member(row: dict[str, Any], vulns: dict[tuple[str, str], list[dict[str, Any]]]) -> Finding:
+    """One finding of an exposure as read: its own fields and vulnerabilities (the exposure's are set by the caller)."""
+    key = (row.get("source") or "", row.get("source_key") or "")
+    status = row.get("status") or "open"
+    return Finding(
+        entity_id=str(row.get("entity_id") or ""),
+        source=key[0],
+        source_key=key[1],
+        name=row.get("name") or "",
+        summary=row.get("summary") or "",
+        description=row.get("description") or "",
+        status=status,
+        first_detected_at=_wire_time(row.get("first_detected_at")),
+        likely_exploitable=None,
+        internet_reachable=None,
+        vulnerabilities=tuple(vulns.get(key, ())) if all(key) else (),
+        withdrawn_at=_wire_time(row.get("withdrawn_at")) if status == WITHDRAWN else None,
+        withdrawal_reason=row.get("withdrawal_reason") if status == WITHDRAWN else None,
+    )
+
+
 class GridReadError(RuntimeError):
     """The grid answered in a shape the emitter does not understand; the run sends nothing."""
 
@@ -229,7 +331,7 @@ def _rows(query: str) -> list[dict[str, Any]]:
 
 
 def read_grid(vdr_scheme: str, *, db_alias: str = "default") -> list[Finding]:
-    """Every exposure with an evaluation under `vdr_scheme`, open and closed, with its finding and vulnerabilities.
+    """Every exposure with an evaluation under `vdr_scheme`, open and closed, with its findings and their vulnerabilities.
 
     `vdr_scheme` is validated by the configuration schema to `[a-z0-9_.-]{1,64}`. It goes inside the query's
     string literal, so the read checks the same pattern itself rather than trust that validation ran. The factors
@@ -246,7 +348,12 @@ def read_grid(vdr_scheme: str, *, db_alias: str = "default") -> list[Finding]:
     evaluated = {str(row["exposure_id"]): row for row in _rows(_EVALUATED.format(scheme=vdr_scheme)) if row.get("exposure_id")}
     if not evaluated:
         return []
-    of_finding = {str(row["exposure_id"]): row for row in _rows(_EXPOSED) if str(row.get("exposure_id")) in evaluated}
+    # Every finding of an exposure, never one of them: a source exposure has an edge to each binary's finding
+    # (fedramp_20x_vdr 0.5.16), and its record is derived from them all (req-regscale-payload-9).
+    found_of: dict[str, list[dict[str, Any]]] = {}
+    for row in _rows(_EXPOSED):
+        if str(row.get("exposure_id")) in evaluated:
+            found_of.setdefault(str(row["exposure_id"]), []).append(row)
     containers = {str(row["exposure_id"]): row.get("name") or "" for row in _rows(_CONTAINERS)}
     owners = {str(row["exposure_id"]): row.get("name") or "" for row in _rows(_OWNERS)}
     # An exposure has one owner, so a host owner and a program owner never name the same exposure.
@@ -255,37 +362,28 @@ def read_grid(vdr_scheme: str, *, db_alias: str = "default") -> list[Finding]:
 
     out: list[Finding] = []
     for exposure_id in sorted(evaluated):
-        exposure, finding = evaluated[exposure_id], of_finding.get(exposure_id)
-        if finding is None:
+        exposure = evaluated[exposure_id]
+        if not found_of.get(exposure_id):
             continue  # an exposure with no finding edge names nothing that can be sent
         if not (exposure.get("finding_source") and exposure.get("finding_source_key")):
             continue  # its external_id is a digest of its own key; without the finding's identity two would collide
-        key = (finding.get("source") or "", finding.get("source_key") or "")
-        if not all(key):
+        rows_by_id = {str(row.get("entity_id") or ""): row for row in found_of[exposure_id]}  # one member per finding
+        members = tuple(_member(rows_by_id[i], vulns) for i in sorted(rows_by_id))
+        if not any(m.source and m.source_key for m in members):
             continue  # a finding with no identity cannot be named on the wire
+        rep = representative(members)
         factors = backed.get(exposure_id) or {}
-        status = finding.get("status") or "open"
-        finding_id = str(finding.get("entity_id") or "")
         place = " in ".join(p for p in (owners.get(exposure_id, ""), containers.get(exposure_id, "")) if p)
         out.append(
-            Finding(
-                entity_id=finding_id,
-                source=key[0],
-                source_key=key[1],
-                name=finding.get("name") or "",
-                summary=finding.get("summary") or "",
-                description=finding.get("description") or "",
-                status=status,
-                first_detected_at=_wire_time(finding.get("first_detected_at")),
+            replace(
+                rep,
                 likely_exploitable=factors.get("likely_exploitable"),
                 internet_reachable=factors.get("internet_reachable"),
-                vulnerabilities=tuple(vulns.get(key, ())),
                 exposure_key={f: str(exposure.get(f) or "") for f in EXPOSURE_KEY_FIELDS},
                 exposure_status=exposure.get("exposure_status") or "open",
                 place=place,
                 pain=factors.get("pain"),
-                withdrawn_at=_wire_time(finding.get("withdrawn_at")) if status == WITHDRAWN else None,
-                withdrawal_reason=finding.get("withdrawal_reason") if status == WITHDRAWN else None,
+                members=members if len(members) > 1 else (),
             )
         )
     return out
