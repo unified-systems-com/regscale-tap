@@ -248,9 +248,8 @@ def test_an_unevaluated_exposure_is_sent_at_the_worst_case():  # req-regscale-pa
 @pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
 def test_a_reachability_record_is_sent_with_basis_record():  # req-regscale-payload-5
     """A network_reachability record resolving false reaches the wire as false, basis record (fedramp_20x_vdr 0.6.0)."""
-    from tap_plugin.fedramp_20x_vdr.tests.grid import exposure, finding, node
-
     from tap_grid.services import create_edge
+    from tap_plugin.fedramp_20x_vdr.tests.grid import exposure, finding, node
 
     sync.sync_auth()
     reader = User.objects.create_user(username="regscale-record-reader", password="x")
