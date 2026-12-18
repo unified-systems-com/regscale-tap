@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0](https://github.com/unified-systems-com/regscale-tap/compare/v0.4.6...v0.5.0) (2026-12-18)
+
+
+### ⚠ BREAKING CHANGES
+
+* regscale now requires fedramp_20x_vdr 0.6.0 (the vdr_max removal) and sends every exposure, at the worst case when the configured scheme has not evaluated it, instead of only the evaluated ones.
+
+### Features
+
+* pin fedramp_20x_vdr v0.6.0 in CI; every exposure is sent (Q200b) ([ecb1c8c](https://github.com/unified-systems-com/regscale-tap/commit/ecb1c8cacafc6b1c2f5aace77b22544479efab4b))
+* send every exposure, at the worst case when the scheme has not evaluated it (Q200b) ([a8d3eb7](https://github.com/unified-systems-com/regscale-tap/commit/a8d3eb7b62b494bc253ecbb1f282136b6f8342dd))
+
 ## [0.4.6](https://github.com/unified-systems-com/regscale-tap/compare/v0.4.5...v0.4.6) (2026-12-17)
 
 
