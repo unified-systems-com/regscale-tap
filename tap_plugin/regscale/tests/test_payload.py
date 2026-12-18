@@ -4,7 +4,7 @@ import pytest
 
 from tap_plugin.regscale.payload import Finding, build_records, exposure_external_id, severity_for_score
 
-SETTINGS = {"source": "tap", "vdr_scheme": "max", "unscored_severity": "critical"}
+SETTINGS = {"source": "tap", "vdr_scheme": "stackarmor", "unscored_severity": "critical"}
 
 
 def finding(**kw):
@@ -62,7 +62,7 @@ def test_unset_factors_are_sent_as_the_worst_case():  # req-regscale-payload-5: 
 def test_set_factors_sent():
     rec = build_records([finding(likely_exploitable=False, internet_reachable=True)], **SETTINGS).records[0]
     assert rec["likely_exploitable"] is False and rec["internet_reachable"] is True
-    assert rec["raw_payload"]["factor_basis"] == {"likely_exploitable": "backed", "internet_reachable": "backed"}
+    assert rec["raw_payload"]["factor_basis"] == {"likely_exploitable": "record", "internet_reachable": "record"}
 
 
 def test_no_invented_first_seen():  # req-regscale-payload-6
@@ -181,7 +181,7 @@ def test_a_one_finding_exposure_is_unchanged():  # req-regscale-payload-9: no me
     assert rec == {
         "source": "tap", "external_id": ID1, "title": "Open SSH", "severity": "high",
         "first_seen_at": "2026-11-01T00:00:00Z", "status": "open", "detection_method": "scan", "detection_source": "qualys",
-        "raw_payload": {"tap_finding_id": "f-1", "vdr_scheme": "max", "severity_basis": "cvss", "exposure": key(),
+        "raw_payload": {"tap_finding_id": "f-1", "vdr_scheme": "stackarmor", "severity_basis": "cvss", "exposure": key(),
                         "factor_basis": {"likely_exploitable": "worst_case_unset", "internet_reachable": "worst_case_unset"}},
         "likely_exploitable": True, "internet_reachable": True, "cve_ids": ["CVE-2026-1"],
     }

@@ -15,7 +15,7 @@ from tap_plugin.regscale.payload import Finding, build_records, exposure_externa
 from tap_plugin.regscale.fake_trust_center import ApiKey, FakeTrustCenter
 
 KEY = "tc-key-123"
-SETTINGS = {"system_id": 7, "source": "tap", "vdr_scheme": "max", "publish_report": True, "unscored_severity": "critical"}
+SETTINGS = {"system_id": 7, "source": "tap", "vdr_scheme": "stackarmor", "publish_report": True, "unscored_severity": "critical"}
 
 
 @dataclass
@@ -70,7 +70,7 @@ def run(fake: FakeTrustCenter, findings: list[Finding], ctx: Ctx | None = None, 
         env = {"api_key": KEY, "base_url": base, **(envelope or {})}
         client = TrustCenterClient(env, ctx.deadline_at)
         try:
-            deliver(ctx, client, build_records(findings, source=settings["source"], vdr_scheme="max",
+            deliver(ctx, client, build_records(findings, source=settings["source"], vdr_scheme="stackarmor",
                                                unscored_severity="critical"), settings, env["api_key"])
         finally:
             client.close()
@@ -164,7 +164,7 @@ def test_unsendable_blocks_publish(fake):  # -delivery-6
 
 
 def test_all_unsendable_is_loud(fake):  # -delivery-9
-    with pytest.raises(AllFindingsUnsendable, match="3 findings under scheme max"):
+    with pytest.raises(AllFindingsUnsendable, match="3 findings under scheme stackarmor"):
         run(fake, [finding(i, first_detected_at=None) for i in range(3)])
     assert [p for m, p in fake.request_log if m == "POST"] == []
 
@@ -283,7 +283,7 @@ class _Answers:
 )
 def test_incomplete_ingest_is_recorded_partial(body):  # -delivery-4
     ctx = Ctx()
-    records = build_records([finding(1), finding(2)], source="tap", vdr_scheme="max", unscored_severity="critical")
+    records = build_records([finding(1), finding(2)], source="tap", vdr_scheme="stackarmor", unscored_severity="critical")
     with pytest.raises(DeliveryFailed, match="ingest incomplete"):
         deliver(ctx, _Answers(body), records, SETTINGS, KEY)
     assert ctx.outcomes()[0][0] == "partial"
@@ -330,7 +330,7 @@ def test_a_profile_id_that_could_carry_the_key_is_refused(profile):  # -credenti
             return Response(status=200, body=profile)
 
     ctx = Ctx()
-    records = build_records([finding(1)], source="tap", vdr_scheme="max", unscored_severity="critical")
+    records = build_records([finding(1)], source="tap", vdr_scheme="stackarmor", unscored_severity="critical")
     with pytest.raises(DeliveryFailed, match="account check failed") as raised:
         deliver(ctx, _Profile({}), records, SETTINGS, KEY)
     assert ctx.account is None and KEY not in str(raised.value)
@@ -347,7 +347,7 @@ def test_an_undocumented_publish_answer_is_not_delivered(status):  # -delivery-6
             return super().request(method, path, json=json)
 
     ctx = Ctx()
-    records = build_records([finding(1)], source="tap", vdr_scheme="max", unscored_severity="critical")
+    records = build_records([finding(1)], source="tap", vdr_scheme="stackarmor", unscored_severity="critical")
     with pytest.raises(DeliveryFailed, match="undocumented answer"):
         deliver(ctx, _Publish({"accepted": 1, "created": 1, "rejected": []}), records, SETTINGS, KEY)
     assert [o[0] for o in ctx.outcomes()] == ["delivered", "unknown"]
@@ -364,7 +364,7 @@ def test_a_live_string_or_integer_profile_id_is_kept(value):  # -credential-2: t
             return super().request(method, path, json=json)
 
     ctx = Ctx()
-    records = build_records([finding(1)], source="tap", vdr_scheme="max", unscored_severity="critical")
+    records = build_records([finding(1)], source="tap", vdr_scheme="stackarmor", unscored_severity="critical")
     deliver(ctx, _Profile({"accepted": 1, "created": 1, "rejected": []}), records, {**SETTINGS, "publish_report": False}, KEY)
     import json
 
