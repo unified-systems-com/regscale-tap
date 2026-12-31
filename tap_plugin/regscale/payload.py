@@ -353,10 +353,14 @@ def _closures(exposures: dict[str, dict[str, Any]], *, db_alias: str) -> dict[st
     Nothing is read when no exposure is closed. A successor is named by its record's `external_id`, the name Trust
     Center holds it under; one this read did not return is left out.
     """
+    from tap_plugin.fedramp_20x_vdr.supersession import (
+        finding_gone_exposures,
+        superseded_exposures,
+    )
+
     closed = sorted(i for i, row in exposures.items() if (row.get("exposure_status") or "open") == "closed")
     if not closed:
         return {}
-    from tap_plugin.fedramp_20x_vdr.supersession import finding_gone_exposures, superseded_exposures
 
     def external_id(exposure_id: str) -> str:
         return exposure_external_id({f: str(exposures[exposure_id].get(f) or "") for f in EXPOSURE_KEY_FIELDS})
@@ -431,6 +435,30 @@ def _deleted_findings(exposures: dict[str, dict[str, Any]], deleted: list[str]) 
     return out
 
 
+def _rebuild_deleted(
+    exposures: dict[str, dict[str, Any]], closures: dict[str, dict[str, Any]], found_of: dict[str, list[dict[str, Any]]]
+) -> tuple[dict[str, str], ...]:
+    """Give each closed exposure whose finding was deleted a finding row rebuilt from history, in `found_of`.
+
+    Its record is then built like any other and sent `remediated` with that reason (req-regscale-remediation-6;
+    George, Q479 b). Returns the exposures that could not be rebuilt, as `GridFindings.unrebuilt` names them.
+    """
+    from tap_plugin.fedramp_20x_vdr.supersession import FINDING_DELETED
+
+    deleted = sorted(i for i, c in closures.items() if c["reason"] == FINDING_DELETED and not found_of.get(i))
+    rebuilt = _deleted_findings(exposures, deleted) if deleted else {}
+    for exposure_id, row in rebuilt.items():
+        found_of[exposure_id] = [row]
+    return tuple(
+        {
+            "exposure_id": i,
+            "external_id": exposure_external_id({f: str(exposures[i].get(f) or "") for f in EXPOSURE_KEY_FIELDS}),
+        }
+        for i in deleted
+        if i not in rebuilt
+    )
+
+
 def read_grid(vdr_scheme: str, *, db_alias: str = "default") -> GridFindings:
     """Every exposure, open and closed, evaluated under `vdr_scheme` or not (George, Q200b), with its findings and their
     vulnerabilities.
@@ -463,24 +491,8 @@ def read_grid(vdr_scheme: str, *, db_alias: str = "default") -> GridFindings:
     owners.update({str(row["exposure_id"]): row.get("name") or "" for row in _rows(_HOST_OWNERS)})
     backed = backed_factors(sorted(exposures), scheme=vdr_scheme, db_alias=db_alias)
     closures = _closures(exposures, db_alias=db_alias)
-    # A closed exposure whose finding was deleted has no finding to read, so its record is rebuilt from the finding's
-    # last history version and sent `remediated` with that reason (req-regscale-remediation-6; George, Q479 b).
-    from tap_plugin.fedramp_20x_vdr.supersession import FINDING_DELETED
-
-    deleted = sorted(i for i, c in closures.items() if c["reason"] == FINDING_DELETED and not found_of.get(i))
-    rebuilt = _deleted_findings(exposures, deleted) if deleted else {}
-    for exposure_id, row in rebuilt.items():
-        found_of[exposure_id] = [row]
-
     out = GridFindings()
-    out.unrebuilt = tuple(
-        {
-            "exposure_id": i,
-            "external_id": exposure_external_id({f: str(exposures[i].get(f) or "") for f in EXPOSURE_KEY_FIELDS}),
-        }
-        for i in deleted
-        if i not in rebuilt
-    )
+    out.unrebuilt = _rebuild_deleted(exposures, closures, found_of)
     for exposure_id in sorted(exposures):
         exposure = exposures[exposure_id]
         if not found_of.get(exposure_id):
