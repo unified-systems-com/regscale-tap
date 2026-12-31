@@ -242,3 +242,11 @@ def test_an_unknown_withdrawal_time_sends_null_and_only_a_shared_reason(reasons,
 def test_one_member_withdrawn_and_one_open_is_open_with_no_withdrawal():  # req-regscale-remediation-4
     rec = build_records([source_exposure(withdrawn("a", "2026-12-10T00:00:00Z", "gone"), member("b"))], **SETTINGS).records[0]
     assert rec["status"] == "open" and "withdrawal" not in rec["raw_payload"]
+
+
+def test_a_closure_is_sent_beside_the_status_and_only_when_there_is_one():  # req-regscale-remediation-5
+    closure = {"reason": "superseded", "successors": ["vdr-exposure:abc"]}
+    (closed,) = build_records([finding(exposure_status="closed", closure=closure)], **SETTINGS).records
+    assert closed["status"] == "remediated" and closed["raw_payload"]["closure"] == closure
+    (fixed,) = build_records([finding(exposure_status="closed")], **SETTINGS).records
+    assert fixed["status"] == "remediated" and "closure" not in fixed["raw_payload"]

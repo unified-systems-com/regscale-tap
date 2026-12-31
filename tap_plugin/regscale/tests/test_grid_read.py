@@ -265,3 +265,108 @@ def test_a_reachability_record_is_sent_with_basis_record():  # req-regscale-payl
         (record,) = build_records(read_grid("stackarmor"), source="tap", vdr_scheme="stackarmor", unscored_severity="medium").records
     assert record["internet_reachable"] is False and record["likely_exploitable"] is True
     assert record["raw_payload"]["factor_basis"] == {"likely_exploitable": "worst_case_unset", "internet_reachable": "record"}
+
+
+def _closure_reader(name: str) -> User:
+    """A user holding exactly what the emitter's own actor holds, so the history reads are checked as it runs them."""
+    sync.sync_auth()
+    reader = User.objects.create_user(username=name, password="x")
+    reader.groups.add(Group.objects.get(name=sync.GROUP_EMITTER))
+    return reader
+
+
+def _sent_by_key(reader: User) -> dict[str, dict]:
+    with acting_as(reader):
+        records = build_records(read_grid("stackarmor"), source="tap", vdr_scheme="stackarmor", unscored_severity="medium")
+    return {r["raw_payload"]["exposure"]["component_ref"]: json.loads(json.dumps(r)) for r in records.records}
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
+def test_a_superseded_exposure_is_sent_remediated_naming_its_successor():  # req-regscale-remediation-5
+    """fedramp_20x_vdr's rule says the closed exposure was replaced, so its record carries the reason and the successor."""
+    from tap_grid.services import create_edge, patch_node
+    from tap_plugin.fedramp_20x_vdr.supersession import SUPERSEDED_EDGE
+    from tap_plugin.fedramp_20x_vdr.tests.grid import exposure, finding
+
+    reader = _closure_reader("regscale-superseded-reader")
+    found = finding("k1", source="qualys", first_detected_at="2026-11-01T00:00:00Z")
+    old = exposure(found, component_ref="pkg:old")
+    new = exposure(found, component_ref="pkg:new")
+    assert "closure" not in _sent_by_key(reader)["pkg:old"]["raw_payload"]
+    assert patch_node(old.pk, {"status": "closed"}).success
+    create_edge(old, new, SUPERSEDED_EDGE)
+    sent = _sent_by_key(reader)
+    assert sent["pkg:old"]["status"] == "remediated"
+    assert sent["pkg:old"]["raw_payload"]["closure"] == {"reason": "superseded", "successors": [sent["pkg:new"]["external_id"]]}
+    assert sent["pkg:new"]["status"] == "open" and "closure" not in sent["pkg:new"]["raw_payload"]
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
+def test_an_exposure_whose_open_finding_lost_its_vulnerability_is_sent_with_that_reason():  # req-regscale-remediation-5
+    """The reason is fedramp_20x_vdr's own constant; a closed exposure whose finding was resolved carries no closure."""
+    from tap_grid.services import patch_node
+    from tap_plugin.fedramp_20x_vdr.supersession import FINDING_UNLINKED
+    from tap_plugin.fedramp_20x_vdr.tests.grid import exposure, finding
+
+    reader = _closure_reader("regscale-unlinked-reader")
+    unlinked = exposure(finding("k1", source="qualys", first_detected_at="2026-11-01T00:00:00Z"), component_ref="pkg:unlinked")
+    fixed_finding = finding("k2", source="qualys", first_detected_at="2026-11-01T00:00:00Z")
+    fixed = exposure(fixed_finding, component_ref="pkg:fixed")
+    assert patch_node(fixed_finding.pk, {"status": "resolved"}).success
+    for x in (unlinked, fixed):
+        assert patch_node(x.pk, {"status": "closed"}).success
+    sent = _sent_by_key(reader)
+    assert sent["pkg:unlinked"]["status"] == "remediated"
+    assert sent["pkg:unlinked"]["raw_payload"]["closure"] == {"reason": FINDING_UNLINKED, "successors": []}
+    assert sent["pkg:unlinked"]["raw_payload"]["severity_basis"] == "unscored"
+    assert sent["pkg:fixed"]["status"] == "remediated" and "closure" not in sent["pkg:fixed"]["raw_payload"]
+
+
+def _deleted_finding_world(reader_name: str):
+    """One exposure, closed after its only finding was deleted: nothing fixed it, and no finding is left to read."""
+    from tap_grid.services import delete_node, patch_node
+    from tap_plugin.fedramp_20x_vdr.tests.grid import exposure, finding
+
+    reader = _closure_reader(reader_name)
+    kept = exposure(finding("k0", source="qualys", first_detected_at="2026-10-01T00:00:00Z"), component_ref="pkg:kept")
+    found = finding("k1", source="qualys", first_detected_at="2026-11-01T00:00:00Z", name="First name")
+    gone = exposure(found, component_ref="pkg:gone")
+    assert patch_node(found.pk, {"name": "Last name"}).success  # the last version is the one the record is rebuilt from
+    assert delete_node(found.pk).success
+    assert patch_node(gone.pk, {"status": "closed"}).success
+    return reader, kept, found, gone
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
+def test_a_deleted_finding_s_record_is_rebuilt_from_its_last_history_version():  # req-regscale-remediation-6
+    """George, Q479 b: one remediated record with the reason, its title, time and identity from history."""
+    from tap_plugin.fedramp_20x_vdr.supersession import FINDING_DELETED
+
+    reader, _kept, found, _gone = _deleted_finding_world("regscale-deleted-reader")
+    with acting_as(reader):
+        findings = read_grid("stackarmor")
+    assert findings.unrebuilt == ()
+    records = build_records(findings, source="tap", vdr_scheme="stackarmor", unscored_severity="medium")
+    sent = {r["raw_payload"]["exposure"]["component_ref"]: json.loads(json.dumps(r)) for r in records.records}
+    assert sorted(sent) == ["pkg:gone", "pkg:kept"] and records.unsendable == 0
+    record = sent["pkg:gone"]
+    assert record["status"] == "remediated"
+    assert record["raw_payload"]["closure"] == {"reason": FINDING_DELETED, "successors": []}
+    assert record["title"] == "Last name" and record["first_seen_at"] == "2026-11-01T00:00:00+00:00"
+    assert record["detection_source"] == "qualys" and record["raw_payload"]["tap_finding_id"] == str(found.pk)
+    assert record["raw_payload"]["exposure"]["finding_source_key"] == "k1"
+    assert sent["pkg:kept"]["status"] == "open" and "closure" not in sent["pkg:kept"]["raw_payload"]
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "search_readonly"])
+def test_a_deleted_finding_with_no_history_is_named_and_not_sent():  # req-regscale-remediation-6
+    """With the finding's history rows lost there is nothing to rebuild from: no record, and the read names the exposure."""
+    from tap_plugin.compliance_core.models import ComplianceFinding
+
+    reader, _kept, found, gone = _deleted_finding_world("regscale-lost-history-reader")
+    assert ComplianceFinding.history.filter(entity_id=found.pk).delete()[0]
+    with acting_as(reader):
+        findings = read_grid("stackarmor")
+    assert [f.exposure_key["component_ref"] for f in findings] == ["pkg:kept"]
+    (named,) = findings.unrebuilt
+    assert named["exposure_id"] == str(gone.pk) and named["external_id"].startswith("vdr-exposure:")

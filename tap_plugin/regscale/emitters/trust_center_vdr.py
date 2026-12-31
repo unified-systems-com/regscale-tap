@@ -6,6 +6,7 @@ Spec: specs/spec-regscale-v0.md (req-regscale-emitter, -credential, -configurati
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -19,6 +20,7 @@ from tap_plugin.regscale.self_test import run_self_test
 # Call-site tokens (minted via scripts/log-site-id; unique within this file).
 _SITE_DELIVERY_FAILED = "70e1"
 _SITE_NOTHING_SELECTED = "582c"
+_SITE_DELETED_UNREBUILT = "c41e"
 
 if TYPE_CHECKING:
     from tap_cares.collectors.readiness import CollectorSelfTestResult
@@ -98,12 +100,25 @@ class TrustCenterVdrEmitter(EmitterBase):
         ctx.report.declare_scopes([destination])
         stopped: DeliveryFailed | None = None
         try:
+            findings = read_grid(settings["vdr_scheme"])
+            unrebuilt = list(getattr(findings, "unrebuilt", ()))
+            if unrebuilt:
+                # Never silently skipped: Trust Center keeps whatever it was last sent for these (George, Q479 b).
+                ctx.report.count("deleted_unrebuilt", len(unrebuilt))
+                ctx.report.warn(
+                    _SITE_DELETED_UNREBUILT,
+                    "FINDING_DELETED_NO_HISTORY",
+                    f"{len(unrebuilt)} closed exposures whose finding was deleted have no finding history to rebuild a "
+                    "record from; nothing was sent for them.",
+                    message_data={"exposures": unrebuilt},
+                )
             records = build_records(
-                read_grid(settings["vdr_scheme"]),
+                findings,
                 source=settings["source"],
                 vdr_scheme=settings["vdr_scheme"],
                 unscored_severity=settings["unscored_severity"],
             )
+            records = replace(records, unrebuilt=len(unrebuilt))
             ctx.report.count("selected", records.selected)
             ctx.report.count("sendable", len(records.records))
             ctx.report.count("unsendable", records.unsendable)

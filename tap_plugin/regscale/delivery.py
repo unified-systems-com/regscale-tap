@@ -211,6 +211,11 @@ def deliver(ctx: Context, client: TrustCenterClient, records: Records, settings:
                 f"{records.unsendable} findings under scheme {settings['vdr_scheme']} have no "
                 "first_detected_at; nothing was sent"
             )
+        if records.unrebuilt:
+            raise AllFindingsUnsendable(
+                f"{records.unrebuilt} closed exposures under scheme {settings['vdr_scheme']} lost their finding and "
+                "have no finding history to rebuild a record from; nothing was sent"
+            )
         return  # nothing selected: the run concludes not_sent
 
     ctx.record_versions(payload_format="trust-center-vdr-ingest", destination_api="trust-center-api-v1")
@@ -259,6 +264,8 @@ def deliver(ctx: Context, client: TrustCenterClient, records: Records, settings:
 
     # Findings never sent (no first-seen time) also hold the publish back; they are not the ingest's gap.
     blockers = ingest_gaps + ([f"{records.unsendable} unsendable"] if records.unsendable else [])
+    # Nor is a deleted finding nothing could be rebuilt for: the destination still shows it open (Q479 b).
+    blockers += [f"{records.unrebuilt} deleted findings not rebuilt"] if records.unrebuilt else []
 
     if blockers:
         reason = "ingest incomplete, report not published: " + ", ".join(blockers)

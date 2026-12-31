@@ -28,6 +28,9 @@ EXPOSURE_KEY_FIELDS: tuple[str, ...] = (
 #: A finding that left the open set (compliance_core 0.9.6 `req-compliance-core-finding-status`).
 WITHDRAWN = "withdrawn"
 _CLOSED_STATUSES = frozenset({"resolved", WITHDRAWN})
+#: Why a closed exposure is not a fix, beside fedramp_20x_vdr's own `FINDING_DELETED` and `FINDING_UNLINKED`: its
+#: finding is reported under a successor exposure (`req-fedramp-20x-vdr-supersession`).
+SUPERSEDED = "superseded"
 #: PAIN levels as Trust Center's `pain_rating` integer (N0..N5 -> 0..5).
 _PAIN_RATING = {f"N{i}": i for i in range(6)}
 
@@ -78,6 +81,10 @@ class Finding:
     #: producer says it was withdrawn. Both None unless it is withdrawn; a withdrawn one may still have no time.
     withdrawn_at: str | None = None
     withdrawal_reason: str | None = None
+    #: `{"reason", "successors"}` when the exposure closed with no fix, as fedramp_20x_vdr's shared rule reads it
+    #: (req-regscale-remediation-5): `superseded` with the successors' `external_id`s, sorted, or one of its two
+    #: finding-gone reasons with no successors. None for an open exposure and for one that closed because it was fixed.
+    closure: dict[str, Any] | None = None
     #: Every finding the exposure has an `EXPOSES_COMPLIANCE_FINDING` edge to, each read as its own `Finding` (whose
     #: exposure fields are unused), when there is more than one: a source exposure (req-regscale-payload-9). Empty means
     #: the exposure has one finding, this one. With members, this Finding's own finding fields are the representative's.
@@ -162,6 +169,9 @@ class Records:
     records: list[dict[str, Any]]
     unsendable: int
     selected: int
+    #: Closed exposures whose deleted finding could not be rebuilt from history: nothing was sent for them, so the
+    #: destination still shows them open and the run is not complete (req-regscale-remediation-6).
+    unrebuilt: int = 0
 
 
 def build_record(finding: Finding, *, source: str, vdr_scheme: str, unscored_severity: str) -> dict[str, Any] | None:
@@ -201,6 +211,10 @@ def build_record(finding: Finding, *, source: str, vdr_scheme: str, unscored_sev
         # Why it closed, since Trust Center has no closed-but-not-remediated status: the producer's time and reason, as
         # stored. A time nobody observed is sent as null, never replaced by another (req-regscale-remediation-3, -4).
         record["raw_payload"]["withdrawal"] = merged.withdrawal
+    if finding.closure is not None:
+        # The same gap for a closed exposure nothing fixed: it is sent `remediated`, the only closed status ingest
+        # has, and the record says why it is not a fix (req-regscale-remediation-5; George, Q458 a).
+        record["raw_payload"]["closure"] = finding.closure
     if rep.description:
         record["description"] = rep.description
     # Trust Center stores an omitted factor as false (observed on the field box, 2026-11-29), the opposite of TAP's
@@ -330,7 +344,94 @@ def _rows(query: str) -> list[dict[str, Any]]:
     return rows
 
 
-def read_grid(vdr_scheme: str, *, db_alias: str = "default") -> list[Finding]:
+def _closures(exposures: dict[str, dict[str, Any]], *, db_alias: str) -> dict[str, dict[str, Any]]:
+    """`{exposure id: closure}` for every closed exposure that fedramp_20x_vdr's shared rule says nothing fixed.
+
+    The rule is fedramp_20x_vdr's and is called, never re-derived (0.9: `superseded_exposures`,
+    `finding_gone_exposures`): superseded first, as in its report, then the two finding-gone reasons under its own
+    constants. Both read history, so the emitter's actor needs `grid.read_history`, which the emitter role holds.
+    Nothing is read when no exposure is closed. A successor is named by its record's `external_id`, the name Trust
+    Center holds it under; one this read did not return is left out.
+    """
+    closed = sorted(i for i, row in exposures.items() if (row.get("exposure_status") or "open") == "closed")
+    if not closed:
+        return {}
+    from tap_plugin.fedramp_20x_vdr.supersession import finding_gone_exposures, superseded_exposures
+
+    def external_id(exposure_id: str) -> str:
+        return exposure_external_id({f: str(exposures[exposure_id].get(f) or "") for f in EXPOSURE_KEY_FIELDS})
+
+    out: dict[str, dict[str, Any]] = {}
+    superseded = superseded_exposures(db_alias=db_alias)
+    for exposure_id in closed:
+        if exposure_id in superseded:
+            successors = sorted(external_id(str(s)) for s in superseded[exposure_id] if str(s) in exposures)
+            out[exposure_id] = {"reason": SUPERSEDED, "successors": successors}
+    for exposure_id, reason in finding_gone_exposures(db_alias=db_alias, closed=closed).items():
+        out.setdefault(str(exposure_id), {"reason": reason, "successors": []})
+    return out
+
+
+#: The finding fields a record is built from, read from a deleted finding's last history version.
+_FINDING_FIELDS = (
+    "source", "source_key", "name", "summary", "description", "status", "first_detected_at", "withdrawn_at", "withdrawal_reason",
+)
+
+
+class GridFindings(list[Finding]):
+    """What `read_grid` returns: the findings to send, and what it could not rebuild.
+
+    `unrebuilt` names each closed exposure whose finding was deleted and whose record could not be rebuilt from
+    history, as `{"exposure_id", "external_id"}`: nothing is sent for it, and the run report names it
+    (req-regscale-remediation-6).
+    """
+
+    unrebuilt: tuple[dict[str, str], ...] = ()
+
+
+def _deleted_findings(exposures: dict[str, dict[str, Any]], deleted: list[str]) -> dict[str, dict[str, Any]]:
+    """`{exposure id: finding row}` for the exposures of `deleted` whose deleted finding history still holds.
+
+    The row is the finding's last history version, which is the one it was deleted at (George, Q479 b). The edge to a
+    deleted finding is gone and no instant is known at which it stood, so the finding is found by the identity the
+    exposure keeps in its own key: it existed when the exposure was created, so it is among the findings as they
+    stood then (`tap_grid.history.nodes_as_of`), read as one deleted since. One listing answers every exposure whose
+    finding still stood at its instant, so the listings are taken newest instant first and stop when no exposure is
+    left. Then one many-subject read (`timelines`) gives each finding's last version. An exposure not in the answer
+    has no finding history to rebuild from. Needs `grid.read_history`.
+    """
+    from tap_grid.history import nodes_as_of, timelines
+
+    def identity(row: dict[str, Any]) -> tuple[str, str]:
+        return str(row.get("finding_source") or ""), str(row.get("finding_source_key") or "")
+
+    created = timelines(deleted).timelines
+    pending = {i: created[i].first.recorded_at for i in deleted if i in created and created[i].first and all(identity(exposures[i]))}
+    finding_of: dict[str, str] = {}
+    while pending:
+        at = max(pending.values())
+        listed = nodes_as_of(FINDING_TYPE, as_of=at, fields=["source", "source_key"])
+        gone = {
+            (str(n.values.get("source") or ""), str(n.values.get("source_key") or "")): str(n.entity_id)
+            for n in listed.rows
+            if n.retired_since
+        }
+        for exposure_id, instant in list(pending.items()):
+            found = gone.get(identity(exposures[exposure_id]))
+            if found:
+                finding_of[exposure_id] = found
+            if found or instant == at:
+                del pending[exposure_id]  # at its own instant an exposure's finding is listed or history has lost it
+    last = timelines(sorted(set(finding_of.values())), fields=_FINDING_FIELDS).timelines if finding_of else {}
+    out: dict[str, dict[str, Any]] = {}
+    for exposure_id, finding_id in finding_of.items():
+        entry = last[finding_id].last if finding_id in last else None
+        if entry is not None:
+            out[exposure_id] = {"exposure_id": exposure_id, "entity_id": finding_id, **{f: entry.values.get(f) for f in _FINDING_FIELDS}}
+    return out
+
+
+def read_grid(vdr_scheme: str, *, db_alias: str = "default") -> GridFindings:
     """Every exposure, open and closed, evaluated under `vdr_scheme` or not (George, Q200b), with its findings and their
     vulnerabilities.
 
@@ -349,7 +450,7 @@ def read_grid(vdr_scheme: str, *, db_alias: str = "default") -> list[Finding]:
         vulns.setdefault((row.get("source") or "", row.get("source_key") or ""), []).append(row)
     exposures = {str(row["exposure_id"]): row for row in _rows(_EXPOSURES) if row.get("exposure_id")}
     if not exposures:
-        return []
+        return GridFindings()
     # Every finding of an exposure, never one of them: a source exposure has an edge to each binary's finding
     # (fedramp_20x_vdr 0.5.16), and its record is derived from them all (req-regscale-payload-9).
     found_of: dict[str, list[dict[str, Any]]] = {}
@@ -361,8 +462,25 @@ def read_grid(vdr_scheme: str, *, db_alias: str = "default") -> list[Finding]:
     # An exposure has one owner, so a host owner and a program owner never name the same exposure.
     owners.update({str(row["exposure_id"]): row.get("name") or "" for row in _rows(_HOST_OWNERS)})
     backed = backed_factors(sorted(exposures), scheme=vdr_scheme, db_alias=db_alias)
+    closures = _closures(exposures, db_alias=db_alias)
+    # A closed exposure whose finding was deleted has no finding to read, so its record is rebuilt from the finding's
+    # last history version and sent `remediated` with that reason (req-regscale-remediation-6; George, Q479 b).
+    from tap_plugin.fedramp_20x_vdr.supersession import FINDING_DELETED
 
-    out: list[Finding] = []
+    deleted = sorted(i for i, c in closures.items() if c["reason"] == FINDING_DELETED and not found_of.get(i))
+    rebuilt = _deleted_findings(exposures, deleted) if deleted else {}
+    for exposure_id, row in rebuilt.items():
+        found_of[exposure_id] = [row]
+
+    out = GridFindings()
+    out.unrebuilt = tuple(
+        {
+            "exposure_id": i,
+            "external_id": exposure_external_id({f: str(exposures[i].get(f) or "") for f in EXPOSURE_KEY_FIELDS}),
+        }
+        for i in deleted
+        if i not in rebuilt
+    )
     for exposure_id in sorted(exposures):
         exposure = exposures[exposure_id]
         if not found_of.get(exposure_id):
@@ -385,6 +503,7 @@ def read_grid(vdr_scheme: str, *, db_alias: str = "default") -> list[Finding]:
                 exposure_status=exposure.get("exposure_status") or "open",
                 place=place,
                 pain=factors.get("pain"),
+                closure=closures.get(exposure_id),
                 members=members if len(members) > 1 else (),
             )
         )

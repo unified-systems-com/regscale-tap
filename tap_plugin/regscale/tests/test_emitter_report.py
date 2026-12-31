@@ -6,6 +6,7 @@ core's `seal` applied at the end, so a report core would refuse (`invalid_report
 
 from __future__ import annotations
 
+import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -170,3 +171,27 @@ def test_a_fault_raises_with_the_scope_declared(monkeypatch, fake):  # req-regsc
         with pytest.raises(RuntimeError, match="grid unreadable"):
             TrustCenterVdrEmitter(config).emit(ctx)
     assert ctx.report.declared_scopes() == [Scope("destination", destination_key(host_of(base), 7))]
+
+
+def test_a_deleted_finding_that_cannot_be_rebuilt_is_named_in_the_report(monkeypatch, fake):  # req-regscale-remediation-6
+    from tap_plugin.regscale.payload import GridFindings
+
+    findings = GridFindings([finding(1)])
+    findings.unrebuilt = ({"exposure_id": "x-9", "external_id": "vdr-exposure:abc"},)
+    _, sealed = emit(monkeypatch, fake, findings)
+    assert codes(sealed, "warn") == ["FINDING_DELETED_NO_HISTORY"]
+    assert sealed.report["scopes"][0]["status"] == "complete"  # the destination took all it was sent
+    assert (sealed.conclusion, sealed.conclusion_reason) == ("partial", "publish_withheld")  # as for unsendable
+    assert fake.published == []
+    assert sealed.report["counts"]["component"]["deleted_unrebuilt"] == 1
+    assert "vdr-exposure:abc" in json.dumps(sealed.report)
+
+
+def test_only_unrebuilt_deleted_findings_concludes_failed(monkeypatch, fake):  # req-regscale-remediation-6
+    from tap_plugin.regscale.payload import GridFindings
+
+    findings = GridFindings()
+    findings.unrebuilt = ({"exposure_id": "x-9", "external_id": "vdr-exposure:abc"},)
+    _, sealed = emit(monkeypatch, fake, findings)
+    assert (sealed.status, sealed.conclusion) == ("complete", "failed")
+    assert codes(sealed, "error") == ["ALL_FINDINGS_UNSENDABLE"] and codes(sealed, "warn") == ["FINDING_DELETED_NO_HISTORY"]
