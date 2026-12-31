@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.6.0](https://github.com/unified-systems-com/regscale-tap/compare/v0.5.0...v0.6.0) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* needs tap 0.10.0-rc.1 or later and a fresh grid.
+
+### Bug Fixes
+
+* run on tap 0.10 ([bd47e3b](https://github.com/unified-systems-com/regscale-tap/commit/bd47e3b8f15cf5cfe734b9d9f62a566ee447e2f0))
+* split the deleted-finding step out of the grid read ([0bda717](https://github.com/unified-systems-com/regscale-tap/commit/0bda717f27319c9d2cea348263737d9c9b48300f))
+
 ## [0.5.0](https://github.com/unified-systems-com/regscale-tap/compare/v0.4.6...v0.5.0) (2026-12-18)
 
 
