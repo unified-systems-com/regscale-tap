@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.1](https://github.com/unified-systems-com/regscale-tap/compare/v0.6.0...v0.6.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* require tap 0.10.0 ([0eb9498](https://github.com/unified-systems-com/regscale-tap/commit/0eb94985db8be08fdb96bb7aa121da2004b20fb7))
+* require tap 0.10.0 ([4e899d5](https://github.com/unified-systems-com/regscale-tap/commit/4e899d5abc626f9d70c0502027ca191b4563c4c1))
+
 ## [0.6.0](https://github.com/unified-systems-com/regscale-tap/compare/v0.5.0...v0.6.0) (2026-12-31)
 
 
