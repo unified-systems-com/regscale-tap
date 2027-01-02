@@ -18,4 +18,4 @@ status = "compatible"
 [[boot.records]]
 name = "ci"
 description = "RESERVED NAME (req-boot-bootstrap-ci-record): the stack this plugin's own tests run in — depends_on closure + self, credential-free; the install fetches the pinned sources and nothing seeded or tested reaches the network. The consumer flips self to editable."
-sha256 = "15f2e7d8050049aa70a3f181d1ba781478608e3ee0af90516dbf6d9e39f86077"
+sha256 = "955cb81f109de99dbe2ca2a093d9d87e7fd42a41227fc6d1fa14c72027e5b49b"
